@@ -10,13 +10,13 @@ final class MainWindowController: NSWindowController {
     init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1160, height: 660),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "Dual Recorder — 双通道录屏"
-        // 标准标题栏由 macOS 按默认规格定位红绿灯，不使用透明标题栏或手写按钮坐标。
-        window.titlebarAppearsTransparent = false
+        // 标题栏与内容一体化：内容延伸到标题栏下方，红绿灯浮在预览区上。
+        window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .automatic
+        window.titlebarSeparatorStyle = .none
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 1040, height: 540)
         window.maxSize = NSSize(width: 10000, height: 10000)
