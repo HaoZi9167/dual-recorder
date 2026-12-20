@@ -17,6 +17,19 @@ cp .build/release/DualRecorder "$APP/Contents/MacOS/DualRecorder"
 cp Info.plist "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 cp ../IconSources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# 用 actool 把 .icon 编译成 Assets.car（macOS 26 原生图标，避免系统灰框；旧系统回退到 icns）
+ACTOOL=/Applications/Xcode.app/Contents/Developer/usr/bin/actool
+if [ -x "$ACTOOL" ]; then
+  TMPICONS="$(mktemp -d)"
+  cp -R "../IconSources/Dual Recorder.icon" "$TMPICONS/AppIcon.icon"
+  "$ACTOOL" "$TMPICONS/AppIcon.icon" --compile "$TMPICONS" --app-icon AppIcon \
+    --output-partial-info-plist "$TMPICONS/partial.plist" \
+    --include-all-app-icons --enable-on-demand-resources NO \
+    --development-region zh-Hans --target-device mac \
+    --minimum-deployment-target 26.0 --platform macosx >/dev/null 2>&1
+  [ -f "$TMPICONS/Assets.car" ] && cp "$TMPICONS/Assets.car" "$APP/Contents/Resources/Assets.car"
+  rm -rf "$TMPICONS"
+fi
 
 CERT="DualRecorder Dev CodeSigning"
 if codesign --force --deep --sign "$CERT" "$APP" 2>/dev/null; then
