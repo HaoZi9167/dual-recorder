@@ -14,7 +14,7 @@ final class ControlBar: NSView {
     private var timer: Timer?
     private var recordStart = Date()
     /// 当前已选屏幕源的显示标题（pull-down 首项用于显示它）
-    private var currentScreenTitle = "选择屏幕 / 设备…"
+    private var currentScreenTitle = "选择输入源…"
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -83,7 +83,7 @@ final class ControlBar: NSView {
         tunePopup(audioPopup, min: 178, max: 238)
         for p in [screenPopup, cameraPopup, audioPopup] { fixControlHeight(p) }
 
-        stack.addArrangedSubview(group("屏幕 / 设备", screenPopup))
+        stack.addArrangedSubview(group("输入源", screenPopup))
         stack.addArrangedSubview(group("摄像头", cameraPopup))
         stack.addArrangedSubview(group("音频输入", audioPopup))
 

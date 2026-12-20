@@ -7,7 +7,8 @@ final class MainWindowController: NSWindowController {
     private let engine = Engine()
     private let canvas = CanvasView(frame: .zero)
     private let controlBar = ControlBar(frame: .zero)
-    private let statusBar = StatusBarController()
+    private let mainMenus = MainMenusController()
+    private var recordMenuItem: NSMenuItem?
 
     init() {
         let window = NSWindow(
@@ -97,7 +98,7 @@ final class MainWindowController: NSWindowController {
         engine.onRecordingStateChanged = { [weak self] recording in
             self?.engine.sources.engineIdle = !recording
             self?.controlBar.setRecording(recording)
-            self?.statusBar.setRecording(recording)
+            self?.updateRecordMenuTitle(recording)
         }
         engine.onRecorderFinished = { [weak self] url, error in
             self?.handleFinished(url: url, error: error)
@@ -106,8 +107,8 @@ final class MainWindowController: NSWindowController {
             self?.showError(error)
         }
         controlBar.engine = engine
-        statusBar.engine = engine
-        statusBar.controlBar = controlBar
+        mainMenus.engine = engine
+        mainMenus.controlBar = controlBar
         controlBar.rebuildMenus()
         engine.startRendering()
         startAutomaticScan()
@@ -136,16 +137,22 @@ final class MainWindowController: NSWindowController {
         let about = NSMenuItem(title: "关于 Dual Recorder", action: #selector(showAboutWindow), keyEquivalent: "")
         about.target = self
         appMenu.addItem(about)
+        let showWin = NSMenuItem(title: "显示主窗口", action: #selector(menuShowMainWindow), keyEquivalent: "")
+        showWin.target = self
+        appMenu.addItem(showWin)
         appMenu.addItem(NSMenuItem.separator())
-        let recordItem = NSMenuItem(title: "开始 / 停止录制", action: #selector(menuToggleRecording), keyEquivalent: "r")
+        let recordItem = NSMenuItem(title: "开始录制", action: #selector(menuToggleRecording), keyEquivalent: "r")
         recordItem.keyEquivalentModifierMask = [.option, .command]
         recordItem.target = self
         appMenu.addItem(recordItem)
+        recordMenuItem = recordItem
         let folder = NSMenuItem(title: "打开输出文件夹", action: #selector(openOutputFolder), keyEquivalent: "")
         folder.target = self
         appMenu.addItem(folder)
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "退出 Dual Recorder", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // 五个选项组作为独立顶级菜单（输入源/摄像头/音频输入/布局/输出设置）
+        mainMenus.install(in: mainMenu)
         NSApp.mainMenu = mainMenu
 
         // 全局快捷键：⌘R 开始/停止录制
@@ -170,6 +177,15 @@ final class MainWindowController: NSWindowController {
 
     @objc private func menuToggleRecording() {
         controlBar.recordButtonClicked()
+    }
+
+    @objc private func menuShowMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateRecordMenuTitle(_ recording: Bool) {
+        recordMenuItem?.title = recording ? "停止录制" : "开始录制"
     }
 
     // MARK: - 完成回调
