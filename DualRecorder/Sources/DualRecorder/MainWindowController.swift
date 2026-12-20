@@ -9,6 +9,9 @@ final class MainWindowController: NSWindowController {
     private let controlBar = ControlBar(frame: .zero)
     private let mainMenus = MainMenusController()
     private var recordMenuItem: NSMenuItem?
+    private var pauseMenuItem: NSMenuItem?
+    private var pendingTerminate = false
+    private var pendingCloseAfterRecord = false
 
     init() {
         let window = NSWindow(
@@ -25,6 +28,7 @@ final class MainWindowController: NSWindowController {
         window.maxSize = NSSize(width: 10000, height: 10000)
         window.center()
         super.init(window: window)
+        window.delegate = self
         engine.sources.engineIdle = !engine.isRecording
         setupUI()
         setupEngine()
@@ -88,9 +92,13 @@ final class MainWindowController: NSWindowController {
 
     private func setupEngine() {
         engine.sources.onSourcesChanged = { [weak self] in
+            self?.engine.applyDefaultsOnce()
             self?.controlBar.rebuildMenus()
         }
-        engine.sources.onAVDevicesChanged = { [weak self] in self?.controlBar.rebuildMenus() }
+        engine.sources.onAVDevicesChanged = { [weak self] in
+            self?.engine.applyDefaultsOnce()
+            self?.controlBar.rebuildMenus()
+        }
         engine.onFirstFrame = { [weak self] in
             self?.canvas.placeholderVisible = false
             self?.engine.startRendering()
@@ -98,13 +106,28 @@ final class MainWindowController: NSWindowController {
         engine.onRecordingStateChanged = { [weak self] recording in
             self?.engine.sources.engineIdle = !recording
             self?.controlBar.setRecording(recording)
+            self?.controlBar.rebuildMenus()
             self?.updateRecordMenuTitle(recording)
+            self?.updatePauseUI(false)
         }
         engine.onRecorderFinished = { [weak self] url, error in
             self?.handleFinished(url: url, error: error)
         }
         engine.onCaptureError = { [weak self] error in
-            self?.showError(error)
+            guard let self else { return }
+            if self.engine.isRecording {
+                // 源断开/writer 报错：尽量保住已录部分，收尾后离线混音。
+                self.engine.stopRecording()
+                self.showError(error, extra: "录制已中断，已录部分正在整理保存。")
+            } else {
+                self.showError(error)
+            }
+        }
+        engine.onMicLevel = { [weak self] v in
+            self?.controlBar.setMicLevel(v)
+        }
+        engine.onPausedChanged = { [weak self] paused in
+            self?.updatePauseUI(paused)
         }
         controlBar.engine = engine
         mainMenus.engine = engine
@@ -146,6 +169,11 @@ final class MainWindowController: NSWindowController {
         recordItem.target = self
         appMenu.addItem(recordItem)
         recordMenuItem = recordItem
+        let pauseItem = NSMenuItem(title: "暂停录制", action: #selector(menuTogglePause), keyEquivalent: "")
+        pauseItem.target = self
+        pauseItem.isHidden = true
+        appMenu.addItem(pauseItem)
+        pauseMenuItem = pauseItem
         let folder = NSMenuItem(title: "打开输出文件夹", action: #selector(openOutputFolder), keyEquivalent: "")
         folder.target = self
         appMenu.addItem(folder)
@@ -184,6 +212,28 @@ final class MainWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func menuTogglePause() {
+        engine.togglePause()
+    }
+
+    private func updatePauseUI(_ paused: Bool) {
+        let recording = engine.isRecording
+        pauseMenuItem?.isHidden = !recording
+        pauseMenuItem?.title = paused ? "继续录制" : "暂停录制"
+        controlBar.setPaused(paused)
+    }
+
+    var engineIsRecording: Bool { engine.isRecording }
+
+    func requestTerminateAfterRecording() {
+        pendingTerminate = true
+        engine.stopRecording()
+    }
+
+    func syncFinishRecordingNow() {
+        engine.syncFinishRecordingIfActive()
+    }
+
     private func updateRecordMenuTitle(_ recording: Bool) {
         recordMenuItem?.title = recording ? "停止录制" : "开始录制"
     }
@@ -195,7 +245,61 @@ final class MainWindowController: NSWindowController {
             showError(error)
             return
         }
-        notifyRecorded(url: url)
+        // 离线混音：临时多轨文件 → 输出目录单音轨 mp4（视频 passthrough）。
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            // 首帧都没录到：没有可整理的内容
+            if engine.lastStopIsFinal { controlBar.rebuildMenus() }
+            return
+        }
+        let isFinal = engine.lastStopIsFinal
+        let dest = engine.finalOutputURL ?? url.deletingPathExtension().appendingPathExtension("mp4")
+        let stem = dest.deletingPathExtension().lastPathComponent
+        try? FileManager.default.createDirectory(at: ExportPath.directory, withIntermediateDirectories: true)
+        if isFinal { controlBar.setMixProgress(0) }
+        AudioMixdown.mix(source: url, destination: dest,
+                         progress: isFinal ? { [weak self] p in
+                             DispatchQueue.main.async { self?.controlBar.setMixProgress(p) }
+                         } : nil) { [weak self] mixError in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.controlBar.setMixProgress(nil)
+                NSLog("mixdown finished dest=%@ err=%@", dest.path, mixError?.localizedDescription ?? "nil")
+                if let mixError {
+                    // 后门：混音失败（磁盘满/编码器异常）把原始双轨文件移进输出目录，
+                    // 明确告知「音频未合并」，绝不让一次崩溃变成一节课的崩溃。
+                    let fallback = ExportPath.directory.appendingPathComponent("\(stem).mov")
+                    try? FileManager.default.removeItem(at: fallback)
+                    try? FileManager.default.moveItem(at: url, to: fallback)
+                    self.notifyMixFailed(file: fallback)
+                    return
+                }
+                try? FileManager.default.removeItem(at: url)
+                if isFinal {
+                    self.controlBar.rebuildMenus()
+                    NSWorkspace.shared.activateFileViewerSelecting([dest])
+                    self.notifyRecorded(url: dest)
+                    if self.pendingTerminate {
+                        self.pendingTerminate = false
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    if self.pendingCloseAfterRecord {
+                        self.pendingCloseAfterRecord = false
+                        self.window?.close()
+                    }
+                }
+            }
+        }
+    }
+
+    private func notifyMixFailed(file: URL) {
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.title = "录制已保存（音频未合并）"
+        content.body = "\(file.lastPathComponent) 已保存到输出目录，但混音失败，音轨未合并。"
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        NSWorkspace.shared.activateFileViewerSelecting([file])
         controlBar.rebuildMenus()
     }
 
@@ -215,7 +319,12 @@ final class MainWindowController: NSWindowController {
     }
 
     private func showError(_ error: Error) {
+        showError(error, extra: nil)
+    }
+
+    private func showError(_ error: Error, extra: String?) {
         let alert = NSAlert(error: error)
+        if let extra { alert.informativeText += "\n\n\(extra)" }
         alert.informativeText += "\n\n请确认已在「系统设置 → 隐私与安全性」中授予本应用：\n屏幕录制、摄像头、麦克风权限。"
         alert.runModal()
     }
@@ -256,8 +365,25 @@ final class MainWindowController: NSWindowController {
     static func defaultOutputURL() -> URL {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "DualRecorder \(formatter.string(from: Date())).mov"
+        let name = "DualRecorder \(formatter.string(from: Date())).mp4"
         return defaultOutputDirectory().appendingPathComponent(name)
+    }
+}
+
+extension MainWindowController: NSWindowDelegate {
+    /// 录制中关窗口守卫：拦住并给「停止录制并关闭 / 取消」。
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard engine.isRecording else { return true }
+        let alert = NSAlert()
+        alert.messageText = "正在录制中"
+        alert.informativeText = "关闭窗口会先停止录制并整理文件，已录部分会保留。"
+        alert.addButton(withTitle: "停止录制并关闭")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            pendingCloseAfterRecord = true
+            engine.stopRecording()
+        }
+        return false
     }
 }
 

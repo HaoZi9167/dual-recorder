@@ -53,11 +53,21 @@ enum SourceCatalog {
     }
 }
 
+/// 布局分组：录制中允许在组内两种布局之间切换，跨组不允许。
+enum LayoutSection { case pip, split }
+
 enum LayoutMode: String, CaseIterable {
     case pip        // 屏幕全屏 + 摄像头角落画中画
+    case cameraFull // 摄像头全屏 + 屏幕角落小窗
     case splitLR    // 左右分屏
     case splitTB    // 上下分屏
-    case cameraFull // 摄像头全屏 + 屏幕角落小窗
+
+    var section: LayoutSection {
+        switch self {
+        case .pip, .cameraFull: return .pip
+        case .splitLR, .splitTB: return .split
+        }
+    }
 
     var menuName: String {
         switch self {
@@ -190,6 +200,10 @@ enum PiPPosition {
         let ay = (k * (ty - liveY) - c * liveVY) / m
         let as_ = (k * (ts - liveScale) - c * liveScaleV) / m
         liveVX += ax * h; liveVY += ay * h; liveScaleV += as_ * h
+        // 限幅：半隐式欧拉在极端参数下会发散成 NaN（小窗直接消失），当前参数离危险区很远，加扶手防未来风险。
+        liveVX = min(max(liveVX, -1e4), 1e4)
+        liveVY = min(max(liveVY, -1e4), 1e4)
+        liveScaleV = min(max(liveScaleV, -1e4), 1e4)
         liveX += liveVX * h; liveY += liveVY * h; liveScale += liveScaleV * h
         // 限制范围
         liveX = min(max(liveX, 0), 1); liveY = min(max(liveY, 0), 1)
@@ -374,6 +388,19 @@ enum ResOption: String, CaseIterable {
     }
 }
 
+/// 视频编码：默认 H.265（同画质体积约减半），可切回 H.264 保兼容。
+enum VideoCodec: String, CaseIterable {
+    case h265
+    case h264
+
+    var menuName: String {
+        switch self {
+        case .h265: return "H.265 / HEVC（默认，省空间）"
+        case .h264: return "H.264（兼容优先）"
+        }
+    }
+}
+
 /// 「输出设置」：分辨率 × 帧率 的组合选项（菜单显示如「1080p · 30 fps」）。
 struct OutputSetting: Hashable {
     let res: ResOption
@@ -399,6 +426,7 @@ struct OutputSetting: Hashable {
 enum OutputSettingStore {
     private static let resKey = "outputResolution"
     private static let fpsKey = "outputFrameRate"
+    private static let codecKey = "outputVideoCodec"
     static let defaultSetting = OutputSetting(res: .h1080, fps: 30)
 
     static var current: OutputSetting {
@@ -413,5 +441,11 @@ enum OutputSettingStore {
             UserDefaults.standard.set(newValue.res.rawValue, forKey: resKey)
             UserDefaults.standard.set(newValue.fps, forKey: fpsKey)
         }
+    }
+
+    /// 视频编码：默认 H.265。
+    static var codec: VideoCodec {
+        get { VideoCodec(rawValue: UserDefaults.standard.string(forKey: codecKey) ?? "") ?? .h265 }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: codecKey) }
     }
 }

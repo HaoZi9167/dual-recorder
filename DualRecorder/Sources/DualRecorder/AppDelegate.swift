@@ -31,4 +31,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return true
     }
+
+    /// 退出守卫：录制中拦 ⌘Q / 退出菜单，先停录保住文件。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let wc = mainWindowController, wc.engineIsRecording {
+            let alert = NSAlert()
+            alert.messageText = "正在录制中"
+            alert.informativeText = "退出会先停止录制并整理文件，已录部分会保留。"
+            alert.addButton(withTitle: "停止录制并退出")
+            alert.addButton(withTitle: "取消")
+            if alert.runModal() == .alertFirstButtonReturn {
+                wc.requestTerminateAfterRecording()
+            }
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
+    /// 兜底：任何退出路径都同步写完进行中的文件。
+    func applicationWillTerminate(_ notification: Notification) {
+        mainWindowController?.syncFinishRecordingNow()
+    }
 }

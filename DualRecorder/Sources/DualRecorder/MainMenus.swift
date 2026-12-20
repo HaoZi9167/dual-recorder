@@ -114,16 +114,31 @@ final class MainMenusController: NSObject, NSMenuDelegate {
             sys.isEnabled = !recording
             menu.addItem(sys)
         case layoutMenu:
+            var lastSection: LayoutSection?
             for mode in LayoutMode.allCases {
+                if mode.section != lastSection {
+                    addSection(menu, mode.section == .pip ? "画中画" : "分屏")
+                    lastSection = mode.section
+                }
                 let it = NSMenuItem(title: mode.menuName, action: #selector(pickLayout(_:)), keyEquivalent: "")
                 it.target = self
                 it.representedObject = mode
                 it.state = engine.layout == mode ? .on : .off
-                it.isEnabled = !recording
+                // 录制中：同一分组内两种布局可切，跨组锁死。
+                it.isEnabled = !recording || mode.section == engine.layout.section
                 menu.addItem(it)
             }
         case outputMenu:
             let saved = OutputSettingStore.current
+            addSection(menu, "视频编码")
+            for codec in VideoCodec.allCases {
+                let it = NSMenuItem(title: codec.menuName, action: #selector(pickCodec(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = codec
+                it.state = OutputSettingStore.codec == codec ? .on : .off
+                it.isEnabled = !recording
+                menu.addItem(it)
+            }
             addSection(menu, "分辨率")
             for r in ResOption.allCases {
                 let it = NSMenuItem(title: r.menuName, action: #selector(pickResolution(_:)), keyEquivalent: "")
@@ -195,6 +210,11 @@ final class MainMenusController: NSObject, NSMenuDelegate {
         guard let mode = sender.representedObject as? LayoutMode else { return }
         controlBar?.statusPickLayout(mode)
     }
+    @objc private func pickCodec(_ sender: NSMenuItem) {
+        guard let codec = sender.representedObject as? VideoCodec else { return }
+        controlBar?.statusPickCodec(codec)
+    }
+
     @objc private func pickResolution(_ sender: NSMenuItem) {
         guard let r = sender.representedObject as? ResOption else { return }
         controlBar?.statusPickResolution(r)

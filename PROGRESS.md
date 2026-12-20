@@ -1,0 +1,89 @@
+# Dual Recorder 修复进度备忘（响应豆包评审，2026-12-21）
+
+> 本文件是跨轮次记忆锚点：已提交的历史、本轮已写的代码、当前编译错误、剩余待办。
+> 项目：`/Users/lorizone/Documents/Dual Recorder`，仓库 `HaoZi9167/dual-recorder`（main，SSH）。
+
+## 一、背景
+
+用户转来 4 个豆包评审链接，要求「提出的问题都很有用，试着解决」：
+
+1. `thread/xqhgw2M6sxkt7dn5O`：7 个静态审查问题（P0 退出守卫 / P0 无源可录 / P1 摄像头 720p / P1 签名 TCC / P1 麦克风权限 / P2 双音轨分享丢声 / P3 死代码+springStep 发散）。
+2. `thread/xaQEkNx3cMTcaJyFq`：修改需求清单（5 硬伤 + 6 傻瓜化 + 可选加分 + 红线：不增加录制前决策）。
+3. `thread/xazOXCk2V5ofW1bze`：**音频架构定论**——实时混音不可取（AVCapture 与 ScreenCaptureKit 时钟漂移→咔哒），改为**录后离线混音**；成品永远单音轨 mp4 48k 立体声；mic 0dB / 其他轨 -8dB；防削顶；混音失败把原始双轨文件移进输出目录并告知；不弹模态进度（控制条一行进度）；`captureSystemAudio` 默认 true；不要例外开关。
+4. `thread/xbccwQ3Kvbm20jEbX`：两个小尾巴确认（删 CameraCapturer.swift 死代码并把 `.high` 搬进 Engine；springStep 加 clamp）。
+
+## 二、历史已提交已推送（release 到 v1.2）
+
+| 提交 | 内容 |
+| --- | --- |
+| `a050d3a` | 拖拽修复 + 关于窗口 |
+| `d3efebb` | 录制慢放修复（挂钟 pts + renderTick 节流）+ v1.1 |
+| `5ccc6e1` | README |
+| `ec86dae` | 录制中分辨率变化 letterbox 不拉伸 |
+| `007d6ee` | 状态栏 + ⌥⌘R 全局热键（后被重构） |
+| `aa704f3` | 状态栏改为主菜单栏五个顶级菜单（输入源/摄像头/音频输入/布局/输出设置） |
+| `d96e94d` | 补菜单分组小标题 |
+| `1926c23` | 版本 1.2 + README 版本记录 |
+
+Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装的是 v1.2（**不含本轮改动**）。
+
+## 三、本轮已写代码（工作区未提交，等编译通过）
+
+- **AudioMixdown.swift（新）**：录后离线混音。AVAssetReader 读各音轨按 pts 对齐到 1 秒窗口叠加；增益按声道数判定（1ch=mic 0dB，2ch=sys/muxed -8dB）；整窗峰值 >0.99 按比例压回；视频 passthrough 不重编码；输出 mp4 单音轨 48k AAC。`rawPCM` 为 internal 供 Engine 电平淡复用。
+- **Engine.swift**：`captureSystemAudio = true`；`sessionPreset = .high`；选麦时 `requestAccess(.audio)` + 拒绝弹提示；`applyDefaultsOnce`（首次扫描默认主屏+内置摄像头+内置麦克风）；`preflight()`（无源/无首帧/3 秒无新帧/硬盘<20 分钟 → 阻断人话；麦克风无声 → 警告）；`writerStarted` 首帧到达才 `startWriting`；暂停/分段（`togglePause`/`rotateSegment`/`closeSegment`/`openNextSegment`，30 分钟自动分段定时器）；录制写**临时目录中间 mov**，`finalOutputURL` 记最终 mp4 名，`lastStopIsFinal` 区分分段/最终；`onMicLevel`（每 3 缓冲算 RMS）、`onCameraPreview`（0.2s 节流 CGImage）；`syncFinishRecordingIfActive`。
+- **Recorder.swift**：`finish` 守卫 `writer.status != .writing` 时直接收尾不产坏文件；新增 `syncFinish(timeout:)` 退出兜底。
+- **AppDelegate.swift**：`applicationShouldTerminate` 录制中拦截（停止录制并退出/取消）；`applicationWillTerminate` 调 syncFinish。
+- **MainWindowController.swift**：`windowShouldClose` 录制中拦截；`pendingTerminate`/`pendingCloseAfterRecord` 在混音成功后消费；`handleFinished` 改为离线混音编排（进度→控制条、成功删临时+访达选中+通知、失败把临时 mov 移进输出目录+「音频未合并」通知）；`onCaptureError` 录制中先 stopRecording 保住已录部分；应用菜单加「暂停录制/继续录制」；`defaultOutputURL` 改 `.mp4`。
+- **ControlBar.swift**：`toggleRecording` 先跑 preflight 阻断；无源时录制胶囊置灰；新增摄像头缩略图 `camThumb`、电平表 `LevelMeterView`、暂停按钮 `pauseButton`、混音进度 `mixLabel`；`syncSelectionTitles` 同步下拉标题（默认源自动选中后标题不空）；`setPaused/setMicLevel/setCameraThumb/setMixProgress`。
+- **Models.swift**：`springStep` 速度限幅 ±1e4；`LayoutMode` 加分组 `section`（`.pip` = pip+cameraFull，`.split` = splitLR+splitTB，声明顺序改为 pip、cameraFull、splitLR、splitTB 使分组连续）；新增 `VideoCodec`（默认 `.h265`）与 `OutputSettingStore.codec` 持久化。
+- **布局菜单分组 + 录制中组内切换（用户 12-21 追加需求）**：菜单栏「布局」与底栏布局下拉都加分组小标题「画中画」「分屏」；录制中**同组内**两种布局可切换（`it.isEnabled = !recording || mode.section == engine.layout.section`），跨组锁死；底栏 `layoutPopup` 改为 `rebuildLayoutMenu()` 动态构建（含小标题、勾选、组内启用规则），`setMenusEnabled` 不再整体禁用它。
+- **H.265 默认编码（用户 12-21 追加需求）**：`Recorder.init` 加 `codec: VideoCodec = .h265` 参数，HEVC 用 `AVVideoCodecType.hevc` + 减半码率（`w*h*2.5`，下限 4Mbps）、不写 H.264 profile；H.264 分支保留原 profile。菜单入口：菜单栏「输出设置 → 视频编码」分组 + 底栏输出下拉「视频编码」分组，默认勾选 H.265；录制中禁用（编码器在 startWriting 时已定）。动作统一走 `ControlBar.statusPickCodec`。
+- **删除** `CameraCapturer.swift`（124 行死代码，`.high` 已搬进 Engine）。
+
+## 四、编译问题（已全部修掉，2026-12-21 构建通过）
+
+修过的坑（留档防重犯）：
+
+1. `NSApplication.TerminateReply` 的 case 是 `.terminateCancel/.terminateNow/.terminateLater`，没有 `.terminateProceed`。
+2. `AVAsset.formatDescriptions` 是非可选 `[Any]`；元素强转 `as! CMFormatDescription`（编译器确认条件转换恒成立）。
+3. 没有 `Thread.usleep`，用 `Thread.sleep(forTimeInterval:)`。
+4. **离线混音最终方案**：不用 AVAudioConverter（其 inputBlock 只收 AVAudioBuffer，CMSampleBuffer 塞不进去）；改让 `AVAssetReaderTrackOutput` 用 outputSettings 直出 48kHz 立体声 float32 PCM（reader 内部做解码转换），自己只写 `readFloat` 取 interleaved Float。
+5. C API 在 Swift 里的标签：`CMSampleBufferCreate(allocator:dataBuffer:dataReady:makeDataReadyCallback:refcon:formatDescription:sampleCount:sampleTimingEntryCount:sampleTimingArray:sampleSizeEntryCount:sampleSizeArray:sampleBufferOut:)`；`CMBlockBufferCreateEmpty(allocator:capacity:flags:blockBufferOut:)`（capacity 是 UInt32）；`CMBlockBufferReplaceDataBytes(with:blockBuffer:offsetIntoDestination:dataLength:)`；`CMBlockBufferGetDataPointer(_:atOffset:lengthAtOffsetOut:totalLengthOut:dataPointerOut:)`（dataPointerOut 是 `UnsafeMutablePointer<CChar>?`）；`CMSampleBufferGetDataBuffer(sb)` 只收一个参数、直接返回可空 buffer。
+6. `UnsafeMutablePointer.withMemoryRebound` 必须带 `capacity:`。
+7. inout 别名：同一结构体成员既当值传又当 `&inout` 传、或两个 `&chans[i].成员` 同传，都会报 invalid aliasing → carry 合成单个元组属性 `(data:pts:)`，循环里先 `var ch = chans[i]` 操作局部再写回。
+8. `grep` 中文模式在这台机器上匹配不到输出（locale 问题），验证构建用 `grep 'error:'` + `tail -1`。
+
+## 五、本轮（2026-12-21 凌晨）已完成
+
+1. **录像收尾强引用修复**：`Recorder.finish` 原来 `queue.async { [weak self] ... }`，串行队列块执行时 Recorder 已无强引用 → `finishWriting` 永不执行 → `.mov` 缺 moov 头 → 混音读源 0 轨 → 回退坏文件。改 `[self]` 强引用后 raw 正常落轨（探针验证 audio/video 轨齐全）。
+2. **混音改两阶段**（AudioMixdown.swift 重写）：
+   - 第 1 步：音轨解码成 48kHz 立体声 float PCM，1 秒窗按 pts 对齐叠加（麦克风 0dB / 其余 -8dB，单窗峰值 0.99 限幅），编码 AAC 写临时 `.m4a`；
+   - 第 2 步：`AVMutableComposition`（原始视频轨 + 混音轨）→ `AVAssetExportSession` **passthrough** 封装 `.mp4`，视频零重编码；纯视频（无音轨）只封装视频。
+   - 关键结论：`.mp4` 的 `AVAssetWriterInput(mediaType:.video, outputSettings:nil)` **canAdd 恒 false**（"passthrough 需要 format hint"），给了 hint 又要求未压缩帧——**AVAssetWriter 做不了 mp4 视频 passthrough**，必须走 ExportSession passthrough preset。
+3. **默认源**：启动自动选主屏幕；摄像头、麦克风默认「不使用」（菜单加「不使用摄像头」项、标题同步）；系统音频默认开。
+4. 录制中布局菜单禁用态刷新、电平表横置、导出路径归一化（波浪号/相对路径展开）、下拉标题同步修复等均已落地并实测。
+5. 离线验证探针（合成 raw 调 `AudioMixdown.mix`）确认：单音轨源 → 1 视频 + 1 音频 mp4、hvc1、时长吻合；纯视频源 → 仅视频 mp4。
+
+## 六、明早验收清单（屏幕锁着没跑的项）
+
+1. 开麦克风录 6 秒 → 停止 → `~/Downloads` 出单个 `.mp4`，探针看 1 视频(hvc1) + 1 音频、时长 ≈ 录制时长、QuickTime 可开可听。
+2. 暂停 → 分段落盘 → 继续 → 停止，两文件都在且可开。
+3. 录制中 ⌘Q → 退出守卫弹窗 → 停止并退出 → 文件可开。
+4. 录制中布局菜单：跨组置灰、组内可切；电平表录制中显示、停止隐藏。
+5. H.264 开关切一次录一段可播。
+6. 发 v1.3 Release（Info.plist 1.3/4 + tag + zip + gh release）——**等用户确认再发**。
+
+## 七、新踩的坑（SDK 27 / macOS 27）
+
+1. `AVMutableComposition` 没有 `createMutableTrack` / `insertMutableTrack`；用 `addMutableTrack(withMediaType:preferredTrackID:)` + `track.insertTimeRange(_:of:at:)`（throws）。
+2. `AVAssetWriter` 对 `.mp4` 视频 passthrough：`outputSettings:nil` canAdd false；非 nil 又拒收压缩帧。passthrough 封装只能 `AVAssetExportSession(presetName: AVAssetExportPresetPassthrough)`。
+3. `CMAudioFormatDescriptionCreate` 的 Swift 标签顺序：`allocator:asbd:layoutSize:layout:magicCookieSize:magicCookie:extensions:formatDescriptionOut:`。
+4. `CMSampleBufferCreate` 标签：`makeDataReadyCallback:refcon:`（没有 `sampleBufferData:`）。
+5. 读 block 数据用 `CMBlockBufferCopyDataBytes` + 自分配字节数组最稳；`CMBlockBufferGetDataPointer` 的 out 参数类型绕。
+6. `AudioMixdown.mix` 的 completion 派发到主线程：离线探针里主线程 `sem.wait()` 会死锁，要用 RunLoop 驱动。
+
+## 八、固定流程备忘
+
+- 构建安装：`cd DualRecorder && ./build.sh` → `rm -rf /Applications/DualRecorder.app && ditto build/DualRecorder.app /Applications/DualRecorder.app && touch` → lsregister -f → quit 旧进程 → `open` → sleep 4。
+- 主窗口标题：`Dual Recorder — 双通道录屏`；录像是 `~/Downloads`（实际输出目录 ExportPath，默认 Downloads）。
+- 约束：全中文输出；审批禁用（不请求 sandbox 升级/系统输入）；cua 元素 id 每次重读树后变；`cua_run_code` 顶层禁 return。

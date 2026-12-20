@@ -25,7 +25,8 @@ final class Recorder {
     }
 
     init(outputURL: URL, width: Int, height: Int, fps: Int32,
-         captureMic: Bool, captureSystemAudio: Bool, captureMuxedAudio: Bool = false) throws {
+         captureMic: Bool, captureSystemAudio: Bool, captureMuxedAudio: Bool = false,
+         codec: VideoCodec = .h265) throws {
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: outputURL.path) {
@@ -34,8 +35,17 @@ final class Recorder {
         self.fps = max(1, fps)
         writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
 
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: codec == .h265
+                ? max(4_000_000, Int(Double(width * height) * 2.5))
+                : max(6_000_000, Int(Double(width * height) * 4)),
+            AVVideoMaxKeyFrameIntervalKey: 90,
+        ]
+        if codec == .h264 {
+            compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        }
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: codec == .h265 ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             // QuickRecorder 写法：颜色三元组必须整体放在 AVVideoColorPropertiesKey 字典内，
@@ -45,11 +55,7 @@ final class Recorder {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ] as [String: Any],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(6_000_000, Int(Double(width * height) * 4)),
-                AVVideoMaxKeyFrameIntervalKey: 90,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ],
+            AVVideoCompressionPropertiesKey: compression,
         ])
         video.expectsMediaDataInRealTime = true
         if writer.canAdd(video) { writer.add(video); videoInput = video }
@@ -169,17 +175,44 @@ final class Recorder {
     // MARK: - 结束
 
     func finish(completion: ((Error?) -> Void)? = nil) {
-        queue.async { [weak self] in
-            guard let self else { completion?(nil); return }
+        // 必须强引用：调用方（closeSegment）已经把 recorder 置 nil，
+        // 弱引用会让队列块拿到 nil，finishWriting 永远不执行，文件缺 moov 头报废。
+        queue.async { [self] in
             guard !self.isFinished else { completion?(nil); return }
+            // 首帧都没到就停止：writer 从未 startWriting，直接收尾不产出坏文件。
+            guard self.writer.status == .writing else {
+                self.isFinished = true
+                completion?(nil)
+                return
+            }
             self.isFinished = true
             self.videoInput?.markAsFinished()
             self.micInput?.markAsFinished()
             self.sysInput?.markAsFinished()
             self.muxedAudioInput?.markAsFinished()
             self.writer.finishWriting {
-                DispatchQueue.main.async { completion?(self.writer.error) }
+                    DispatchQueue.main.async { completion?(self.writer.error) }
             }
         }
+    }
+
+    /// 退出兜底：同步走完 finishWriting（applicationWillTerminate 里用）。
+    func syncFinish(timeout: Double = 20) {
+        guard !isFinished else { return }
+        let sem = DispatchSemaphore(value: 0)
+        queue.async {
+            guard !self.isFinished else { sem.signal(); return }
+            self.isFinished = true
+            self.videoInput?.markAsFinished()
+            self.micInput?.markAsFinished()
+            self.sysInput?.markAsFinished()
+            self.muxedAudioInput?.markAsFinished()
+            if self.writer.status == .writing {
+                self.writer.finishWriting { sem.signal() }
+            } else {
+                sem.signal()
+            }
+        }
+        _ = sem.wait(timeout: .now() + timeout)
     }
 }

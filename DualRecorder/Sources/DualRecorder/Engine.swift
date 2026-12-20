@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreImage
 import CoreMedia
 import CoreVideo
 import ScreenCaptureKit
@@ -16,7 +17,8 @@ final class Engine: NSObject {
     var corner: Corner = .bottomRight
     var resOption: ResOption = OutputSettingStore.current.res
     var frameRate: Int = OutputSettingStore.current.fps
-    var captureSystemAudio = false
+    /// 默认录制系统音频：录课时顺带把课件声音录进去，少一个开关少一个问题。
+    var captureSystemAudio = true
     /// 默认开启摄像头镜像（可在底栏取消勾选）。
     var mirrorCamera = true
 
@@ -52,15 +54,35 @@ final class Engine: NSObject {
     /// 新画面按原宽高比 letterbox 进该画布（保留黑边），避免被拉伸。
     private var recordingCanvas: (Int, Int)?
 
+    // 录制生命周期：临时中间文件 + 最终文件名、暂停/分段、录前自检与电平/缩略图
+    private var writerStarted = false
+    private var isPaused = false
+    private var segmentIndex = 1
+    private var segmentTimer: Timer?
+    private var lastFrameT: CFTimeInterval = 0
+    private var lastMicLevelT: CFTimeInterval = 0
+    private var micLevelCount = 0
+    private var currentTempURL: URL?
+    private(set) var finalOutputURL: URL?
+    /// 最近一次收尾是否为最终停止（分段收尾为 false，主窗口据此决定是否弹通知/访达）。
+    private(set) var lastStopIsFinal = true
+
+    var hasAnySource: Bool { !selectedSourceID.isEmpty || !selectedCameraID.isEmpty }
+
     var onSourcesChanged: (() -> Void)?
     var onFirstFrame: (() -> Void)?
     var onRecordingStateChanged: ((Bool) -> Void)?
     var onRecorderFinished: ((URL, Error?) -> Void)?
     var onCaptureError: ((Error) -> Void)?
+    var onMicLevel: ((Float) -> Void)?
+    var onPausedChanged: ((Bool) -> Void)?
 
     override init() {
         super.init()
-        sources.onSourcesChanged = { [weak self] in self?.onSourcesChanged?() }
+        sources.onSourcesChanged = { [weak self] in
+            self?.onSourcesChanged?()
+            self?.applyDefaultsOnce()
+        }
         capturer.onScreenFrame = { [weak self] pb in self?.setScreenFrame(pb) }
         capturer.onSystemAudio = { [weak self] sb in self?.recorder?.appendSystemAudio(sb) }
         capturer.onStreamError = { [weak self] err in self?.onCaptureError?(err) }
@@ -85,6 +107,19 @@ final class Engine: NSObject {
         frameLock.lock()
         _cameraFrame = pb
         frameLock.unlock()
+    }
+
+    /// 打开即就绪：首次扫描时默认选主屏 + 内置摄像头 + 内置麦克风，
+    /// 用户唯一要做的动作是「按录制」。
+    func applyDefaultsOnce() {
+        guard !isRecording else { return }
+        // 扫描是异步的：屏幕和摄像头谁先到就先选谁，后到的补选。
+        // 不靠「只跑一次」的标记，靠各槽位是否为空判断，避免先到的源把机会用光。
+        guard !sources.screens.isEmpty || !sources.cameras.isEmpty else { return }
+        // 默认只选屏幕：摄像头与麦克风默认「不使用」，用户按需开启。
+        if selectedSourceID.isEmpty, let s = sources.screens.first {
+            selectScreen(.screen(s.id))
+        }
     }
 
     // MARK: - 源切换
@@ -144,6 +179,24 @@ final class Engine: NSObject {
 
     func selectMic(_ id: String?) {
         micInputID = id
+        if id != nil {
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
+                    if !granted {
+                        DispatchQueue.main.async {
+                            self.onCaptureError?(NSError(domain: NSCocoaErrorDomain, code: 0, userInfo: [
+                                NSLocalizedDescriptionKey: "麦克风权限未授权：请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用。"]))
+                        }
+                    }
+                }
+            case .denied, .restricted:
+                onCaptureError?(NSError(domain: NSCocoaErrorDomain, code: 0, userInfo: [
+                    NSLocalizedDescriptionKey: "麦克风权限被拒绝：请在「系统设置 → 隐私与安全性 → 麦克风」中允许本应用。"]))
+            default:
+                break
+            }
+        }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.session.beginConfiguration()
@@ -185,7 +238,8 @@ final class Engine: NSObject {
     private func configureSessionIfNeededLocked() {
         guard !sessionConfigured else { return }
         session.beginConfiguration()
-        session.sessionPreset = .hd1280x720
+        // 摄像头清晰度用 .high：720p 在「摄像头全屏 / 4K 分屏」下要被拉伸 1.5~3 倍，卖点直接糊掉。
+        session.sessionPreset = .high
         if session.canAddOutput(videoOutput) {
             videoOutput.alwaysDiscardsLateVideoFrames = true
             session.addOutput(videoOutput)
@@ -231,6 +285,7 @@ final class Engine: NSObject {
         let interval = 1.0 / Double(max(1, frameRate))
         if now - lastCompositeTime < interval * 0.8 { return }
         lastCompositeTime = now
+        lastFrameT = now
         let screen: CVPixelBuffer?
         if isMuxedSource {
             screen = muxedCapturer.currentPreview().0
@@ -250,7 +305,9 @@ final class Engine: NSObject {
 
         CanvasView.shared?.enqueue(out.pixelBuffer)
 
-        if isRecording {
+        // 首帧到达后才 startWriting：避免产出无轨道的空文件。
+        if isRecording && !isPaused {
+            if !writerStarted, let r = recorder { r.start(); writerStarted = true }
             let pts = CMTimeMakeWithSeconds(max(0, now - recordStartT), preferredTimescale: 600)
             recorder?.appendVideo(out.pixelBuffer, pts: pts)
         }
@@ -289,34 +346,135 @@ final class Engine: NSObject {
 
     // MARK: - 录制控制
 
-    func startRecording(to url: URL) throws {
+    func startRecording(to finalURL: URL) throws {
         guard !isRecording else { return }
         let (w, h) = outputSize()
         recordingCanvas = (w, h)
         recordStartT = CACurrentMediaTime()
         lastCompositeTime = 0
-        // USB muxed 源：合成画面 + 设备音频轨，与屏幕源一样经过合成器录制
-        let captureMuxedAudio = isMuxedSource
-        let r = try Recorder(outputURL: url, width: w, height: h, fps: Int32(frameRate),
-                             captureMic: micInput != nil, captureSystemAudio: captureSystemAudio,
-                             captureMuxedAudio: captureMuxedAudio)
-        recorder = r
-        outputURL = url
-        r.start()
+        lastFrameT = 0
+        writerStarted = false
+        isPaused = false
+        segmentIndex = 1
+        lastStopIsFinal = true
+        finalOutputURL = finalURL
+        _ = try makeRecorder(tempURL: Self.tempURL())
+        outputURL = currentTempURL
         isRecording = true
         sources.isRecording = true
+        segmentTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.rotateSegment() }
+        }
         onRecordingStateChanged?(true)
     }
 
+    private func makeRecorder(tempURL: URL) throws -> Recorder {
+        let (w, h) = recordingCanvas ?? outputSize()
+        // USB muxed 源：合成画面 + 设备音频轨，与屏幕源一样经过合成器录制
+        let r = try Recorder(outputURL: tempURL, width: w, height: h, fps: Int32(frameRate),
+                             captureMic: micInput != nil, captureSystemAudio: captureSystemAudio,
+                             captureMuxedAudio: isMuxedSource, codec: OutputSettingStore.codec)
+        recorder = r
+        currentTempURL = tempURL
+        return r
+    }
+
+    private static func tempURL() -> URL {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("DualRecorder-raw-\(f.string(from: Date()))-\(UUID().uuidString.prefix(4)).mov")
+    }
+
     func stopRecording() {
-        guard isRecording, let r = recorder, let url = outputURL else { return }
+        guard isRecording, recorder != nil, outputURL != nil else { return }
         isRecording = false
+        isPaused = false
+        segmentTimer?.invalidate()
+        segmentTimer = nil
         sources.isRecording = false
         recordingCanvas = nil
+        closeSegment(isFinal: true)
         onRecordingStateChanged?(false)
+        onPausedChanged?(false)
+    }
+
+    /// 暂停/继续：暂停即收尾当前分段（离线混音），继续时开新分段。
+    func togglePause() {
+        guard isRecording else { return }
+        if !isPaused {
+            isPaused = true
+            closeSegment(isFinal: false)
+            onPausedChanged?(true)
+        } else {
+            isPaused = false
+            openNextSegment()
+            onPausedChanged?(false)
+        }
+    }
+
+    /// 每 30 分钟自动分段，长课时段不怕崩。
+    private func rotateSegment() {
+        guard isRecording, !isPaused else { return }
+        closeSegment(isFinal: false)
+        openNextSegment()
+    }
+
+    private func closeSegment(isFinal: Bool) {
+        guard let r = recorder, let url = outputURL else { return }
+        recorder = nil
+        lastStopIsFinal = isFinal
         r.finish { [weak self] error in
             self?.onRecorderFinished?(url, error)
         }
+    }
+
+    private func openNextSegment() {
+        guard isRecording, let final = finalOutputURL else { return }
+        segmentIndex += 1
+        let stem = final.deletingPathExtension().lastPathComponent
+        let next = final.deletingLastPathComponent()
+            .appendingPathComponent("\(stem)-\(segmentIndex).\(final.pathExtension)")
+        finalOutputURL = next
+        do {
+            _ = try makeRecorder(tempURL: Self.tempURL())
+            outputURL = currentTempURL
+            writerStarted = false
+        } catch {
+            onCaptureError?(error)
+        }
+    }
+
+    /// 录前自检：返回（阻断原因，非阻断警告）。
+    func preflight() -> (block: [String], warn: String?) {
+        var block: [String] = []
+        var warn: String? = nil
+        if selectedSourceID.isEmpty && selectedCameraID.isEmpty {
+            block.append("还没选输入源：在「输入源」菜单里选一个屏幕或窗口。")
+        } else if lastFrameT == 0 {
+            block.append("输入源还没有第一帧画面，请稍等片刻再试。")
+        } else if CACurrentMediaTime() - lastFrameT > 3 {
+            block.append("输入源已经 3 秒没有新画面，可能已断开或未授权。")
+        }
+        if let values = try? FileManager.default.attributesOfFileSystem(forPath: ExportPath.directory.path),
+           let free = (values[.systemFreeSize] as? NSNumber)?.int64Value {
+            let (w, h) = outputSize()
+            let bytesPerHour = max(6_000_000.0, Double(w * h) * 4) / 8 * 3600
+            let minutes = Double(free) / bytesPerHour * 60
+            if minutes < 20 {
+                block.append("硬盘空间只够按当前设置再录约 \(Int(minutes)) 分钟，建议切 1080p 或清理磁盘。")
+            }
+        }
+        if micInputID != nil, lastMicLevelT > 0, CACurrentMediaTime() - lastMicLevelT > 5 {
+            warn = "麦克风似乎没有采集到声音。"
+        }
+        return (block, warn)
+    }
+
+    /// 退出兜底：同步写完进行中的文件，避免进程先死留下打不开的 mov。
+    func syncFinishRecordingIfActive() {
+        guard let r = recorder, !r.isFinished else { return }
+        r.syncFinish()
     }
 }
 
@@ -327,7 +485,26 @@ extension Engine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         if output === videoOutput, let pb = sampleBuffer.imageBuffer {
             Task { @MainActor [weak self] in self?.setCameraFrame(pb) }
         } else if output === audioOutput {
-            Task { @MainActor [weak self] in self?.recorder?.appendMicAudio(sampleBuffer) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.recorder?.appendMicAudio(sampleBuffer)
+                // 麦克风电平（每 3 个缓冲采样一次）：底栏电平表用
+                self.micLevelCount += 1
+                if self.micLevelCount % 3 == 0, let data = AudioMixdown.readFloat(sampleBuffer) {
+                    var sum = 0.0
+                    var n = 0
+                    var i = 0
+                    while i < data.count {
+                        sum += Double(data[i]) * Double(data[i])
+                        n += 1
+                        i += 4
+                    }
+                    let rms = n > 0 ? (sum / Double(n)).squareRoot() : 0
+                    self.lastMicLevelT = CACurrentMediaTime()
+                    self.onMicLevel?(Float(min(1.0, rms * 6)))
+                }
+            }
         }
     }
 }
+
