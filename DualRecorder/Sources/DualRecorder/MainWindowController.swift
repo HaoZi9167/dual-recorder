@@ -41,13 +41,13 @@ final class MainWindowController: NSWindowController {
     /// 透明标题栏 + fullSizeContentView 下系统默认会把按钮收到 8pt，需手动归位。
     @objc private func alignTrafficLights() {
         guard let window, let content = window.contentView else { return }
-        let inset: CGFloat = 18
+        let inset = NSSize(width: 16, height: 18) // 目标边距（含换算补偿），实测对齐 DeepSeek 窗口 15/17
         let spacing: CGFloat = 23
         let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         let h = content.frame.height
         for (i, kind) in kinds.enumerated() {
             guard let button = window.standardWindowButton(kind), let superview = button.superview else { continue }
-            let target = NSPoint(x: inset + CGFloat(i) * spacing, y: h - inset - button.frame.height)
+            let target = NSPoint(x: inset.width + CGFloat(i) * spacing, y: h - inset.height - button.frame.height)
             button.setFrameOrigin(superview.convert(target, from: content))
         }
     }
