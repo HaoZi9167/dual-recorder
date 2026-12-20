@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import UserNotifications
 
 @MainActor
@@ -6,6 +7,7 @@ final class MainWindowController: NSWindowController {
     private let engine = Engine()
     private let canvas = CanvasView(frame: .zero)
     private let controlBar = ControlBar(frame: .zero)
+    private let statusBar = StatusBarController()
 
     init() {
         let window = NSWindow(
@@ -95,6 +97,7 @@ final class MainWindowController: NSWindowController {
         engine.onRecordingStateChanged = { [weak self] recording in
             self?.engine.sources.engineIdle = !recording
             self?.controlBar.setRecording(recording)
+            self?.statusBar.setRecording(recording)
         }
         engine.onRecorderFinished = { [weak self] url, error in
             self?.handleFinished(url: url, error: error)
@@ -103,6 +106,8 @@ final class MainWindowController: NSWindowController {
             self?.showError(error)
         }
         controlBar.engine = engine
+        statusBar.engine = engine
+        statusBar.controlBar = controlBar
         controlBar.rebuildMenus()
         engine.startRendering()
         startAutomaticScan()
@@ -132,6 +137,10 @@ final class MainWindowController: NSWindowController {
         about.target = self
         appMenu.addItem(about)
         appMenu.addItem(NSMenuItem.separator())
+        let recordItem = NSMenuItem(title: "开始 / 停止录制", action: #selector(menuToggleRecording), keyEquivalent: "r")
+        recordItem.keyEquivalentModifierMask = [.option, .command]
+        recordItem.target = self
+        appMenu.addItem(recordItem)
         let folder = NSMenuItem(title: "打开输出文件夹", action: #selector(openOutputFolder), keyEquivalent: "")
         folder.target = self
         appMenu.addItem(folder)
@@ -148,6 +157,19 @@ final class MainWindowController: NSWindowController {
             }
             return event
         }
+
+        // 全局快捷键 ⌥⌘R：任何应用在前台都能开始/停止录制（Carbon 热键）。
+        // 本应用在前台时由本地监视器/菜单项处理，热键回调跳过以避免双触发。
+        GlobalHotKey.install(keyCode: UInt32(kVK_ANSI_R),
+                             modifiers: UInt32(optionKey | cmdKey)) { [weak self] in
+            guard let self else { return }
+            if NSApp.isActive { return }
+            self.controlBar.recordButtonClicked()
+        }
+    }
+
+    @objc private func menuToggleRecording() {
+        controlBar.recordButtonClicked()
     }
 
     // MARK: - 完成回调

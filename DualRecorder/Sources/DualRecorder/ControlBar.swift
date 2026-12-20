@@ -484,4 +484,55 @@ final class ControlBar: NSView {
         audioPopup.menu?.items.forEach { if $0.action != nil { $0.isEnabled = enabled } }
         cameraPopup.menu?.items.forEach { if $0.action != nil { $0.isEnabled = enabled } }
     }
+
+    // MARK: - 状态栏菜单复用入口（与底栏动作同一套逻辑）
+
+    func statusPickScreen(_ rawId: String, title: String) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.representedObject = rawId
+        screenItemPicked(item)
+    }
+
+    func statusPickCamera(_ raw: String, title: String) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.representedObject = raw
+        camItemPicked(item)
+    }
+
+    func statusPickMic(_ raw: String, title: String) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.representedObject = raw
+        pickMic(item)
+    }
+
+    func statusToggleSystemAudio() {
+        pickSystemAudio(NSMenuItem(title: "", action: nil, keyEquivalent: ""))
+    }
+
+    func statusToggleMirror() {
+        toggleMirrorFromMenu(NSMenuItem(title: "", action: nil, keyEquivalent: ""))
+    }
+
+    func statusPickLayout(_ mode: LayoutMode) {
+        engine?.layout = mode
+        if let idx = layoutPopup.itemArray.firstIndex(where: { ($0.representedObject as? LayoutMode) == mode }) {
+            layoutPopup.selectItem(at: idx)
+        }
+    }
+
+    func statusPickResolution(_ r: ResOption) {
+        let item = NSMenuItem(title: r.menuName, action: nil, keyEquivalent: "")
+        item.representedObject = r
+        pickResolution(item)
+    }
+
+    func statusPickFrameRate(_ fps: Int) {
+        let item = NSMenuItem(title: "\(fps) fps", action: nil, keyEquivalent: "")
+        item.representedObject = fps
+        pickFrameRate(item)
+    }
+
+    func statusToggleRecording() {
+        toggleRecording()
+    }
 }
