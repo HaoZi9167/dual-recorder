@@ -10,7 +10,6 @@ final class Recorder {
     private var sysInput: AVAssetWriterInput?
     private var muxedAudioInput: AVAssetWriterInput?
     private let queue = DispatchQueue(label: "dualrecorder.writer")
-    private var frameIndex: Int64 = 0
     private let fps: Int32
     private var audioStart: CMTime = .invalid
     private var started = false
@@ -97,12 +96,12 @@ final class Recorder {
 
     // MARK: - 视频帧
 
-    func appendVideo(_ pixelBuffer: CVPixelBuffer) {
+    /// pts 由调用方按挂钟给出（渲染循环实际速率可能高于设定帧率，
+    /// 若按帧序号计数会把整段视频按比例慢放）。
+    func appendVideo(_ pixelBuffer: CVPixelBuffer, pts: CMTime) {
         queue.async { [weak self] in
             guard let self, self.started, !self.isFinished,
                   let input = self.videoInput, input.isReadyForMoreMediaData else { return }
-            let pts = CMTime(value: self.frameIndex, timescale: CMTimeScale(self.fps))
-            self.frameIndex += 1
             if let sb = Self.makeVideoSampleBuffer(from: pixelBuffer, pts: pts, fps: Int(self.fps)) {
                 input.append(sb)
             }

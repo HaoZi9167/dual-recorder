@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreMedia
 import CoreVideo
 import ScreenCaptureKit
 
@@ -44,6 +45,9 @@ final class Engine: NSObject {
     private var _micInputID: String?
     private var renderTimer: Timer?
     private var didDeliverFirstFrame = false
+    /// 渲染节流与录制起点的挂钟时间戳。
+    private var lastCompositeTime: CFTimeInterval = 0
+    private var recordStartT: CFTimeInterval = 0
 
     var onSourcesChanged: (() -> Void)?
     var onFirstFrame: (() -> Void)?
@@ -218,6 +222,12 @@ final class Engine: NSObject {
     }
 
     private func renderTick() {
+        // 节流：设备预览回调会额外触发 renderTick，实际写入帧率不得高于设定帧率；
+        // 录制 pts 一律按挂钟计算，保证文件播放速度恒为 1 倍。
+        let now = CACurrentMediaTime()
+        let interval = 1.0 / Double(max(1, frameRate))
+        if now - lastCompositeTime < interval * 0.8 { return }
+        lastCompositeTime = now
         let screen: CVPixelBuffer?
         if isMuxedSource {
             screen = muxedCapturer.currentPreview().0
@@ -238,7 +248,8 @@ final class Engine: NSObject {
         CanvasView.shared?.enqueue(out.pixelBuffer)
 
         if isRecording {
-            recorder?.appendVideo(out.pixelBuffer)
+            let pts = CMTimeMakeWithSeconds(max(0, now - recordStartT), preferredTimescale: 600)
+            recorder?.appendVideo(out.pixelBuffer, pts: pts)
         }
 
         if !didDeliverFirstFrame {
@@ -278,6 +289,8 @@ final class Engine: NSObject {
     func startRecording(to url: URL) throws {
         guard !isRecording else { return }
         let (w, h) = outputSize()
+        recordStartT = CACurrentMediaTime()
+        lastCompositeTime = 0
         // USB muxed 源：合成画面 + 设备音频轨，与屏幕源一样经过合成器录制
         let captureMuxedAudio = isMuxedSource
         let r = try Recorder(outputURL: url, width: w, height: h, fps: Int32(frameRate),
