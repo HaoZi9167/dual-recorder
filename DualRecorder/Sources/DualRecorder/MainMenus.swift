@@ -92,6 +92,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
             mirror.isEnabled = !recording
             menu.addItem(mirror)
         case audioMenu:
+            addSection(menu, "麦克风")
             let none = NSMenuItem(title: "不使用麦克风", action: #selector(pickMic(_:)), keyEquivalent: "")
             none.target = self
             none.representedObject = ""
@@ -106,7 +107,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
                 it.isEnabled = !recording
                 menu.addItem(it)
             }
-            menu.addItem(.separator())
+            addSection(menu, "系统音频")
             let sys = NSMenuItem(title: "录制系统音频", action: #selector(toggleSystemAudio(_:)), keyEquivalent: "")
             sys.target = self
             sys.state = engine.captureSystemAudio ? .on : .off
@@ -123,6 +124,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
             }
         case outputMenu:
             let saved = OutputSettingStore.current
+            addSection(menu, "分辨率")
             for r in ResOption.allCases {
                 let it = NSMenuItem(title: r.menuName, action: #selector(pickResolution(_:)), keyEquivalent: "")
                 it.target = self
@@ -131,6 +133,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
                 it.isEnabled = !recording
                 menu.addItem(it)
             }
+            addSection(menu, "帧率")
             for f in [30, 60] {
                 let it = NSMenuItem(title: "\(f) fps", action: #selector(pickFrameRate(_:)), keyEquivalent: "")
                 it.target = self
@@ -139,7 +142,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
                 it.isEnabled = !recording
                 menu.addItem(it)
             }
-            menu.addItem(.separator())
+            addSection(menu, "输出目录")
             let chooseDir = NSMenuItem(title: "选择输出目录…", action: #selector(chooseOutputDirectory(_:)), keyEquivalent: "")
             chooseDir.target = self
             menu.addItem(chooseDir)
@@ -158,6 +161,14 @@ final class MainMenusController: NSObject, NSMenuDelegate {
         it.state = engine?.selectedCameraID == c.id ? .on : .off
         it.isEnabled = !recording
         menu.addItem(it)
+    }
+
+    /// 分组小标题（副标题），与底栏下拉的分组头样式一致。
+    private func addSection(_ menu: NSMenu, _ title: String) {
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let header = NSMenuItem.sectionHeader(title: title)
+        header.isEnabled = false
+        menu.addItem(header)
     }
 
     // MARK: - 动作（转发到底栏同一套逻辑）
