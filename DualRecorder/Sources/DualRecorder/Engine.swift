@@ -48,6 +48,9 @@ final class Engine: NSObject {
     /// 渲染节流与录制起点的挂钟时间戳。
     private var lastCompositeTime: CFTimeInterval = 0
     private var recordStartT: CFTimeInterval = 0
+    /// 录制期间冻结的输出画布尺寸：源中途旋转/换分辨率时，
+    /// 新画面按原宽高比 letterbox 进该画布（保留黑边），避免被拉伸。
+    private var recordingCanvas: (Int, Int)?
 
     var onSourcesChanged: (() -> Void)?
     var onFirstFrame: (() -> Void)?
@@ -239,7 +242,7 @@ final class Engine: NSObject {
         frameLock.unlock()
         guard screen != nil || camera != nil else { return }
 
-        let (w, h) = outputSize()
+        let (w, h) = recordingCanvas ?? outputSize()
         guard let out = compositor.composite(screen: screen, camera: camera,
                                              layout: layout, corner: corner,
                                              outWidth: w, outHeight: h,
@@ -289,6 +292,7 @@ final class Engine: NSObject {
     func startRecording(to url: URL) throws {
         guard !isRecording else { return }
         let (w, h) = outputSize()
+        recordingCanvas = (w, h)
         recordStartT = CACurrentMediaTime()
         lastCompositeTime = 0
         // USB muxed 源：合成画面 + 设备音频轨，与屏幕源一样经过合成器录制
@@ -308,6 +312,7 @@ final class Engine: NSObject {
         guard isRecording, let r = recorder, let url = outputURL else { return }
         isRecording = false
         sources.isRecording = false
+        recordingCanvas = nil
         onRecordingStateChanged?(false)
         r.finish { [weak self] error in
             self?.onRecorderFinished?(url, error)
