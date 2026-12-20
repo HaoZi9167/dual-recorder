@@ -26,9 +26,31 @@ final class MainWindowController: NSWindowController {
         setupUI()
         setupEngine()
         setupMenu()
+        alignTrafficLights()
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(alignTrafficLights),
+                       name: NSWindow.didResizeNotification, object: window)
+        nc.addObserver(self, selector: #selector(alignTrafficLights),
+                       name: NSWindow.didBecomeKeyNotification, object: window)
+        DispatchQueue.main.async { [weak self] in self?.alignTrafficLights() }
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 把系统红绿灯按钮对齐到标准窗口的边距（左/上各 18pt，间距 23pt，实测自访达窗口）。
+    /// 透明标题栏 + fullSizeContentView 下系统默认会把按钮收到 8pt，需手动归位。
+    @objc private func alignTrafficLights() {
+        guard let window, let content = window.contentView else { return }
+        let inset: CGFloat = 18
+        let spacing: CGFloat = 23
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let h = content.frame.height
+        for (i, kind) in kinds.enumerated() {
+            guard let button = window.standardWindowButton(kind), let superview = button.superview else { continue }
+            let target = NSPoint(x: inset + CGFloat(i) * spacing, y: h - inset - button.frame.height)
+            button.setFrameOrigin(superview.convert(target, from: content))
+        }
+    }
 
     private func setupUI() {
         guard let window else { return }
