@@ -128,7 +128,9 @@ final class MainWindowController: NSWindowController {
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
-        appMenu.addItem(withTitle: "关于 Dual Recorder", action: nil, keyEquivalent: "")
+        let about = NSMenuItem(title: "关于 Dual Recorder", action: #selector(showAboutWindow), keyEquivalent: "")
+        about.target = self
+        appMenu.addItem(about)
         appMenu.addItem(NSMenuItem.separator())
         let folder = NSMenuItem(title: "打开输出文件夹", action: #selector(openOutputFolder), keyEquivalent: "")
         folder.target = self
@@ -178,6 +180,15 @@ final class MainWindowController: NSWindowController {
         let alert = NSAlert(error: error)
         alert.informativeText += "\n\n请确认已在「系统设置 → 隐私与安全性」中授予本应用：\n屏幕录制、摄像头、麦克风权限。"
         alert.runModal()
+    }
+
+    /// 打开自定义「关于」窗口（含检查更新）。
+    @objc private func showAboutWindow() {
+        if AboutWindowController.shared == nil {
+            AboutWindowController.shared = AboutWindowController()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        AboutWindowController.shared?.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func openOutputFolder() {

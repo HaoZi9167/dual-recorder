@@ -70,13 +70,34 @@ final class CanvasView: NSView {
     private func pipLayout(at time: CFTimeInterval? = nil) -> (rect: CGRect, minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat)? {
         guard let engine, engine.layout == .pip || engine.layout == .cameraFull else { return nil }
         let state = PiPPosition.current(at: time)
-        let canvas = bounds
-        guard canvas.width > 0, canvas.height > 0 else { return nil }
-        let range = PiPPosition.availableRange(scale: PiPPosition.widthScale, canvasSize: canvas.size)
-        let x = range.minX + (range.maxX - range.minX) * min(max(state.position.x, 0), 1)
-        let y = range.maxY - (range.maxY - range.minY) * min(max(state.position.y, 0), 1)
-        let w = canvas.width * PiPPosition.widthScale
-        return (CGRect(x: x, y: y, width: w, height: w * 9/16), range.minX, range.maxX, range.minY, range.maxY)
+        // 拖拽几何按「视频输入源分辨率 letterbox 进视图后的区域」重映射：
+        // 合成输出画布跟随源分辨率，预览用 resizeAspect 显示会产生黑边，
+        // 命中矩形与归一化都必须叠加黑边区域的原点偏移，否则和实际显示位置错位。
+        let frame = compositedFrame()
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        let range = PiPPosition.availableRange(scale: PiPPosition.widthScale, canvasSize: frame.size)
+        let x = frame.minX + range.minX + (range.maxX - range.minX) * min(max(state.position.x, 0), 1)
+        let y = frame.minY + range.maxY - (range.maxY - range.minY) * min(max(state.position.y, 0), 1)
+        let w = frame.width * PiPPosition.widthScale
+        let minX = frame.minX + range.minX
+        let maxX = frame.minX + range.maxX
+        let minY = frame.minY + range.minY
+        let maxY = frame.minY + range.maxY
+        return (CGRect(x: x, y: y, width: w, height: w * 9/16), minX, maxX, minY, maxY)
+    }
+
+    /// 合成输出在视图里实际占的区域：AVSampleBufferDisplayLayer 用 resizeAspect 显示，
+    /// 输出画布（跟随源分辨率）与视图宽高比不同时会 letterbox。拖拽命中与归一化必须
+    /// 基于这个区域，否则输入分辨率/宽高比一变，拖拽位置就和实际显示位置错位。
+    private func compositedFrame() -> CGRect {
+        let b = bounds
+        guard let engine, b.width > 0, b.height > 0 else { return b }
+        let (ow, oh) = engine.outputSize()
+        guard ow > 0, oh > 0 else { return b }
+        let scale = min(b.width / CGFloat(ow), b.height / CGFloat(oh))
+        let w = CGFloat(ow) * scale
+        let h = CGFloat(oh) * scale
+        return CGRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: h)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -112,9 +133,10 @@ final class CanvasView: NSView {
         dragging = false
         NSCursor.pop()
         // 沿用按松手时目标位置的吸附阈值，尺寸保持固定。
+        let frameSize = compositedFrame().size
         if let corner = PiPPosition.nearestSnapCorner(position: PiPPosition.normalized,
-                                                      widthScale: PiPPosition.widthScale, canvasSize: bounds.size, threshold: 44) {
-            PiPPosition.applySnap(corner: corner, canvasSize: bounds.size)
+                                                      widthScale: PiPPosition.widthScale, canvasSize: frameSize, threshold: 44) {
+            PiPPosition.applySnap(corner: corner, canvasSize: frameSize)
         } else {
             PiPPosition.clearSnap()
         }
