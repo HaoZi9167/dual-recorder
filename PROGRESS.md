@@ -219,3 +219,9 @@ glassEffectID 形变路线最终结论：NSHostingView 宿主下形变事务会�
 残影层压住新视图、且 padding 占位框被合进玻璃层吃命中（外部排查证实），
 分层视觉/命中虽能救点击但视觉层吃不到事件、.interactive() 失效——鱼与熊掌，
 按用户决策取命中与原生按压，舍形变。
+
+## 二十一、定稿二：删全部过渡动画，只留 .interactive()（2026-12-22）
+
+用户定稿：状态切换瞬时完成，删除 spring/opacity/scale 全部过渡插值；
+按压反馈仅靠 .interactive()。常驻双视图 + GlassEffectContainer(spacing: 0) 不变。
+实测起录/停止瞬时切换、渲染与命中正常。

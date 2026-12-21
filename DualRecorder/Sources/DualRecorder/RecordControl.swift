@@ -13,10 +13,9 @@ final class RecordControlModel: ObservableObject {
 
 /// 录制胶囊 + 圆形暂停钮（SwiftUI 液态玻璃）：
 /// 圆钮圆心恒等于闲置胶囊左端圆角圆心（trailing−150pt），任何状态不移动。
-/// 两枚玻璃同处一个 GlassEffectContainer(spacing: 0)（同组渲染、不桥接粘连），
-/// 但**不用** glassEffectID 形变交接：实测 ID 形变 + .interactive() 组合会让
-/// Button 命中失效（停止点不动），故改为常驻视图 + 同一条 spring 驱动
-/// 胶囊宽度与圆钮透明度/缩放（锚定圆心）——连续插值、不硬切、命中可靠。
+/// 两枚玻璃同处一个 GlassEffectContainer(spacing: 0)（同组渲染、不桥接粘连）。
+/// 定稿：无过渡动画——状态切换瞬时完成（弃形变与弹簧插值）；
+/// 按压反馈只靠 .interactive()（Button 玻璃自吃事件，原生涟漪/悬停高亮）。
 /// 命中区：Button 标签内垫 Color.clear 撑满 frame，整块玻璃可点；
 /// 闲置态圆钮 allowsHitTesting(false)，不挡胶囊左缘点击。
 struct RecordControl: View {
@@ -57,14 +56,10 @@ struct RecordControl: View {
                 .glassEffect(.regular.tint(Color.clear).interactive(), in: .circle)
                 .padding(.trailing, 106)
                 .opacity(model.isRecording ? 1 : 0)
-                .scaleEffect(model.isRecording ? 1 : 0.35, anchor: .center)
                 .allowsHitTesting(model.isRecording)
             }
             .frame(width: 172, height: 44, alignment: .trailing)
         }
         .frame(width: 172, height: 44, alignment: .trailing)
-        // 同一条 spring 驱动宽度/透明度/缩放：起录圆钮长出、停止缩回，连续不硬切。
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.isRecording)
-        .animation(.easeOut(duration: 0.18), value: model.isPaused)
     }
 }
