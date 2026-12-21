@@ -11,60 +11,80 @@ final class RecordControlModel: ObservableObject {
     var onPauseTap: (() -> Void)?
 }
 
-/// 录制胶囊 + 圆形暂停钮（SwiftUI 液态玻璃）：
-/// 圆钮圆心恒等于闲置胶囊左端圆角圆心（trailing−150pt），任何状态不移动。
-/// 两枚玻璃同处一个 GlassEffectContainer(spacing: 0)（同组渲染、不桥接粘连），
-/// 但**不用** glassEffectID 形变交接：实测 ID 形变 + .interactive() 组合会让
-/// Button 命中失效（停止点不动），故改为常驻视图 + 同一条 spring 驱动
-/// 胶囊宽度与圆钮透明度/缩放（锚定圆心）——连续插值、不硬切、命中可靠。
-/// 命中区：Button 标签内垫 Color.clear 撑满 frame，整块玻璃可点；
-/// 闲置态圆钮 allowsHitTesting(false)，不挡胶囊左缘点击。
+/// 【实验版】glassEffectID 形变排查用：闲置胶囊与圆钮同处 GlassEffectContainer(spacing: 0)
+/// 且共享 glassEffectID；状态切换为视图真增删（if/else），事务由本地镜像 rec +
+/// withAnimation(spring) 注入；计时胶囊无 ID、.transition(.opacity)。
+/// 已知症状（macOS 27 + NSHostingView 宿主）：形变事务后宿主渲染冻结，
+/// 胶囊不渲染只剩圆钮残影、胶囊点击失效；与 .interactive() 无关（有无均复现）。
 struct RecordControl: View {
     @ObservedObject var model: RecordControlModel
+    @State private var rec = false
+    @Namespace private var morphNS
 
     static let capsuleRed = Color(red: 0.93, green: 0.28, blue: 0.23)
+    static let knobID = "dualrecorder.recordKnob"
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .trailing) {
-                // 胶囊：右端固定；录制时向左缩短到圆钮右缘 + 8pt 空隙。
-                Button(action: { model.onTap?() }) {
-                    ZStack {
-                        Color.clear
-                        Text(model.elapsedText)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                if rec {
+                    // 计时胶囊：无 ID（形变端点让给圆钮）。
+                    Button(action: { model.onTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Text(model.elapsedText)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 98, height: 44)
+                        .contentShape(Capsule())
                     }
-                    .frame(width: model.isRecording ? 98 : 150, height: 44)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
+                    .transition(.opacity)
 
-                // 圆形暂停钮：系统玻璃默认底色，符号用胶囊同红；常驻但闲置态隐去。
-                Button(action: { model.onPauseTap?() }) {
-                    ZStack {
-                        Color.clear
-                        Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Self.capsuleRed)
+                    // 圆形暂停钮：持有形变 ID。
+                    Button(action: { model.onPauseTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Self.capsuleRed)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                     }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Color.clear).interactive(), in: .circle)
+                    .glassEffectID(Self.knobID, in: morphNS)
+                    .padding(.trailing, 106)
+                } else {
+                    // 闲置胶囊：持有形变 ID 作为形变端点。
+                    Button(action: { model.onTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Text(model.elapsedText)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 150, height: 44)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
+                    .glassEffectID(Self.knobID, in: morphNS)
                 }
-                .buttonStyle(.plain)
-                // 玻璃先包住 44×44（圆盘与符号同心），再用 padding 定位。
-                .glassEffect(.regular.tint(Color.clear).interactive(), in: .circle)
-                .padding(.trailing, 106)
-                .opacity(model.isRecording ? 1 : 0)
-                .scaleEffect(model.isRecording ? 1 : 0.35, anchor: .center)
-                .allowsHitTesting(model.isRecording)
             }
             .frame(width: 172, height: 44, alignment: .trailing)
+            .animation(.easeOut(duration: 0.18), value: model.isPaused)
         }
         .frame(width: 172, height: 44, alignment: .trailing)
-        // 同一条 spring 驱动宽度/透明度/缩放：起录圆钮长出、停止缩回，连续不硬切。
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.isRecording)
-        .animation(.easeOut(duration: 0.18), value: model.isPaused)
+        .onChange(of: model.isRecording) { _, newValue in
+            // 把 spring 注入视图增删事务：glassEffectID 形变据此流动。
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                rec = newValue
+            }
+        }
+        .onAppear { rec = model.isRecording }
     }
 }
