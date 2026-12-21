@@ -167,3 +167,11 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 2. 胶囊玻璃 tint 用 capsuleRed.opacity(0.85)：满饱和 tint 会把液态玻璃渲染成实色平涂，
    降饱和后恢复玻璃深浅渐变。
 3. 圆钮 tint .clear 保持系统默认底色（深色环境深/浅色环境浅），符号红色 pause/play.fill。
+
+## 十五、录制控件命中区终修（2026-12-22）
+
+1. SwiftUI Button 在 NSHostingView 中裸 Text/Image 标签命中区会缩到文字/符号附近；
+   解法：标签内垫 Color.clear + .contentShape 撑满 frame，整块玻璃可点，
+   同时 Button 按压状态恢复，.interactive() 玻璃按压反馈随之恢复。
+2. 删除 RecordHostView 区域判定子类（不再需要）；ControlBar 回用 NSHostingView。
+3. 实测：闲置左缘起录、圆钮左缘暂停（计时冻结）、恢复、停止全链路正常。

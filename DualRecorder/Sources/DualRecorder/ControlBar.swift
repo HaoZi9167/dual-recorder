@@ -38,7 +38,7 @@ final class ControlBar: NSView {
     private var layoutPop: NSPopUpButton!
     private var outputPop: NSPopUpButton!
     private var fieldPops: [NSPopUpButton] = []
-    private var recordHost: RecordHostView!
+    private var recordHost: NSHostingView<RecordControl>!
     private var recordModel: RecordControlModel!
     // 自建的五个菜单（setup 阶段 pop.menu 是弹窗按钮自带默认菜单，未初始化时
     // item(at:) 会抛 NSInternalInconsistencyException，同步只认这里登记的菜单）。
@@ -132,8 +132,7 @@ final class ControlBar: NSView {
         let model = RecordControlModel()
         model.onTap = { [weak self] in self?.recordButtonClicked() }
         model.onPauseTap = { [weak self] in self?.engine?.togglePause() }
-        let host = RecordHostView(rootView: RecordControl(model: model))
-        host.model = model
+        let host = NSHostingView(rootView: RecordControl(model: model))
         host.translatesAutoresizingMaskIntoConstraints = false
         addSubview(host)
         recordHost = host
