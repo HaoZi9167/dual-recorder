@@ -133,6 +133,11 @@ final class MainWindowController: NSWindowController {
         engine.onMicLevel = { [weak self] v in
             self?.controlBar.setMicLevel(v)
         }
+        engine.onSourceInvalidated = { [weak self] wasRecording in
+            guard let self else { return }
+            self.controlBar.rebuildMenus()
+            if wasRecording { self.showSourceInvalidatedNotice() }
+        }
         engine.onPausedChanged = { [weak self] paused in
             self?.updatePauseUI(paused)
         }
@@ -398,5 +403,82 @@ extension MainWindowController: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.list, .banner, .sound])
+    }
+}
+
+extension MainWindowController {
+    /// 源失效自动结束录制后的全窗口提示：压暗背景 + 居中文本面板，数秒后自动消失。
+    func showSourceInvalidatedNotice() {
+        guard let window, let contentView = window.contentView else { return }
+        let overlay = NoticeOverlay(
+            title: "录制已自动结束",
+            body: "视频源已失效（设备拔出或窗口关闭），已切换回默认输入源")
+        overlay.alphaValue = 0
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: contentView.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.25
+            overlay.animator().alphaValue = 1
+        }, completionHandler: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.4
+                    overlay.animator().alphaValue = 0
+                }, completionHandler: {
+                    overlay.removeFromSuperview()
+                })
+            }
+        })
+    }
+}
+
+/// 全窗口提示层：自绘压暗背景 + 居中圆角面板 + 白色标题/正文（不拦鼠标）。
+@MainActor
+final class NoticeOverlay: NSView {
+    let title: String
+    let body: String
+
+    init(title: String, body: String) {
+        self.title = title
+        self.body = body
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: 0, alpha: 0.55).setFill()
+        bounds.fill()
+        let panel = NSRect(x: bounds.midX - bounds.width * 0.28,
+                           y: bounds.midY - 46,
+                           width: bounds.width * 0.56,
+                           height: 92)
+        let path = NSBezierPath(roundedRect: panel, xRadius: 14, yRadius: 14)
+        NSColor(white: 0.12, alpha: 0.95).setFill()
+        path.fill()
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13),
+            .foregroundColor: NSColor(white: 0.85, alpha: 1),
+        ]
+        let ts = title as NSString
+        let bs = body as NSString
+        let tsize = ts.size(withAttributes: titleAttrs)
+        let bsize = bs.size(withAttributes: bodyAttrs)
+        let titleY = panel.midY + bsize.height / 2 + 2
+        ts.draw(at: NSPoint(x: panel.midX - tsize.width / 2, y: titleY), withAttributes: titleAttrs)
+        bs.draw(at: NSPoint(x: panel.midX - bsize.width / 2, y: titleY - bsize.height - 10), withAttributes: bodyAttrs)
     }
 }

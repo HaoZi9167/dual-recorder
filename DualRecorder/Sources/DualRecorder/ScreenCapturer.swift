@@ -126,7 +126,9 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: - SCStreamDelegate
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-        MainActor.assumeIsolated {
+        // SCStreamDelegate 回调走 ScreenCaptureKit 内部状态队列（非 main），
+        // 不能 assumeIsolated（会 dispatch_assert_queue 陷阱崩溃），跳回主线程。
+        DispatchQueue.main.async {
             self.onStreamError?(error)
         }
     }

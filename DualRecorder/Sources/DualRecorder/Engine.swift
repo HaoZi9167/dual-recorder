@@ -46,6 +46,13 @@ final class Engine: NSObject {
     // 画中画小窗出现/消失动画进度（0 消失 → 1 完全出现）。
     private var pipAnim = 0.0
     private var pipAnimTarget = 0.0
+    // 切摄像头后等「新相机的第一帧」到达再放出现动画：
+    // 否则动画期间小窗里是上一会话的冻结旧帧（用户可见内容不实时）。
+    private var cameraGatePending = false
+    private var cameraGateOpenAt = 0.0
+    private var cameraGateStarted = 0.0
+    // 切换摄像头：先播旧小窗缩隐动画，收敛到位后再换源并播出现动画。
+    private var pendingCameraSwitch: String?
     private var _cameraInputID: String?
     private var _micInputID: String?
     private var renderTimer: Timer?
@@ -77,6 +84,8 @@ final class Engine: NSObject {
     var onRecordingStateChanged: ((Bool) -> Void)?
     var onRecorderFinished: ((URL, Error?) -> Void)?
     var onCaptureError: ((Error) -> Void)?
+    /// 所选视频源失效（设备拔出/窗口关闭）时回调；参数为「失效时是否正在录制」。
+    var onSourceInvalidated: ((Bool) -> Void)?
     var onMicLevel: ((Float) -> Void)?
     var onPausedChanged: ((Bool) -> Void)?
 
@@ -85,6 +94,10 @@ final class Engine: NSObject {
         sources.onSourcesChanged = { [weak self] in
             self?.onSourcesChanged?()
             self?.applyDefaultsOnce()
+            self?.validateSelectedSources()
+        }
+        sources.onAVDevicesChanged = { [weak self] in
+            self?.validateSelectedSources()
         }
         capturer.onScreenFrame = { [weak self] pb in self?.setScreenFrame(pb) }
         capturer.onSystemAudio = { [weak self] sb in self?.recorder?.appendSystemAudio(sb) }
@@ -108,6 +121,9 @@ final class Engine: NSObject {
 
     private func setCameraFrame(_ pb: CVPixelBuffer) {
         frameLock.lock()
+        if cameraGatePending, CACurrentMediaTime() >= cameraGateOpenAt {
+            cameraGatePending = false
+        }
         _cameraFrame = pb
         frameLock.unlock()
     }
@@ -149,13 +165,77 @@ final class Engine: NSObject {
         }
     }
 
+    /// 所选视频源失效（USB 设备拔出、窗口关闭等）时自动回退默认源；
+    /// 录制中失效则先结束录制，再经回调通知 UI 弹提示。
+    func validateSelectedSources() {
+        var invalidScreen = false
+        if !selectedSourceID.isEmpty {
+            let alive = sources.screens.contains { $0.id == selectedSourceID }
+                || sources.windows.contains { $0.id == selectedSourceID }
+                || sources.muxedDevices.contains { $0.id == selectedSourceID }
+            invalidScreen = !alive
+        }
+        let invalidCamera = !selectedCameraID.isEmpty
+            && AVCaptureDevice(uniqueID: selectedCameraID) == nil
+        guard invalidScreen || invalidCamera else { return }
+        let wasRecording = isRecording
+        if wasRecording { stopRecording() }
+        if invalidCamera { selectCamera(nil) }
+        if invalidScreen {
+            if let def = sources.screens.first {
+                selectScreen(.screen(def.id))
+            } else {
+                selectScreen(nil)
+            }
+        }
+        DispatchQueue.main.async { self.onSourceInvalidated?(wasRecording) }
+    }
+
     func selectCamera(_ id: String?) {
-        selectedCameraID = id ?? ""
-        pipAnimTarget = (id?.isEmpty ?? true) ? 0 : 1
+        let newId = id ?? ""
+        if newId.isEmpty {
+            // 不使用摄像头：播缩隐动画后停画。
+            setPendingCameraSwitch(nil)
+            selectedCameraID = newId
+            pipAnimTarget = 0
+            applyCameraInput(newId)
+            return
+        }
+        if !selectedCameraID.isEmpty, selectedCameraID != newId, pipAnim > 0.01 {
+            // 相机 A → 相机 B：先缩隐旧小窗（旧相机仍出帧，消失动画期间内容是实时的），
+            // 收敛到 0 后由 renderTick 换源并放出现动画。
+            setPendingCameraSwitch(newId)
+            selectedCameraID = newId
+            pipAnimTarget = 0
+            return
+        }
+        // 关闭态开启 / 同相机：闸门等新相机首帧后播出现动画。
+        setPendingCameraSwitch(nil)
+        selectedCameraID = newId
+        pipAnimTarget = 1
+        openCameraGate()
+        applyCameraInput(newId)
+    }
+
+    private func openCameraGate() {
+        frameLock.lock()
+        cameraGatePending = true
+        cameraGateOpenAt = CACurrentMediaTime() + 0.4
+        cameraGateStarted = CACurrentMediaTime()
+        frameLock.unlock()
+    }
+
+    private func setPendingCameraSwitch(_ id: String?) {
+        frameLock.lock()
+        pendingCameraSwitch = id
+        frameLock.unlock()
+    }
+
+    private func applyCameraInput(_ id: String) {
         frameLock.lock()
         _cameraInputID = nil
         frameLock.unlock()
-        if let id, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
             AVCaptureDevice.requestAccess(for: .video) { _ in }
         }
         sessionQueue.async { [weak self] in
@@ -165,7 +245,7 @@ final class Engine: NSObject {
                 self.session.removeInput(input)
                 self.cameraInput = nil
             }
-            if let id, let device = AVCaptureDevice(uniqueID: id),
+            if let device = AVCaptureDevice(uniqueID: id),
                let input = try? AVCaptureDeviceInput(device: device),
                self.session.canAddInput(input) {
                 self.session.addInput(input)
@@ -298,11 +378,34 @@ final class Engine: NSObject {
         frameLock.lock()
         let camera = _cameraFrame
         frameLock.unlock()
+        // 切换摄像头：旧小窗缩隐动画收敛到位后，才换源并放出现动画。
+        var swapTo: String?
+        frameLock.lock()
+        if let pending = pendingCameraSwitch, pipAnim <= 0.01 {
+            pendingCameraSwitch = nil
+            cameraGatePending = true
+            cameraGateOpenAt = CACurrentMediaTime() + 0.4
+            cameraGateStarted = CACurrentMediaTime()
+            pipAnimTarget = 1
+            swapTo = pending
+        } else if cameraGatePending, CACurrentMediaTime() - cameraGateStarted > 1.2 {
+            // 闸门兜底：新相机迟迟不出帧（权限/占用）也放行，避免小窗永不出现。
+            cameraGatePending = false
+        }
+        let gateBlocks = cameraGatePending
+        frameLock.unlock()
+        if let swapTo { applyCameraInput(swapTo) }
         // 动画进度向目标收敛（约 0.25s）；进度归零后彻底停画小窗，
         // 避免「不使用摄像头」后小窗停在最后一帧。
+        // 闸门挡住（等新相机首帧）期间出现进度保持 0，闸门一开才从 0 开始放大，
+        // 否则等待期进度已收敛到 1，小窗会「全尺寸直接出现」没有动画。
         let delta = pipAnimTarget - pipAnim
-        pipAnim = abs(delta) < 0.01 ? pipAnimTarget : pipAnim + delta * 0.22
-        let visibleCamera = (camera != nil && pipAnim > 0.01) ? camera : nil
+        if gateBlocks, pipAnimTarget > 0.5 {
+            pipAnim = 0
+        } else {
+            pipAnim = abs(delta) < 0.01 ? pipAnimTarget : pipAnim + delta * 0.22
+        }
+        let visibleCamera = (camera != nil && !gateBlocks && pipAnim > 0.01) ? camera : nil
         guard screen != nil || visibleCamera != nil else { return }
 
         let (w, h) = recordingCanvas ?? outputSize()

@@ -37,20 +37,12 @@ final class ControlBar: NSView {
     private var layoutBtn: NSButton!
     private var outputBtn: NSButton!
     private var fieldBtns: [NSButton] = []
-    private var micMeter: NSProgressIndicator!
     private var recordBtn: NSButton!
-
-    // 启用状态（录制中部分禁用）
-    private var screenEnabled = true
-    private var cameraEnabled = true
-    private var audioEnabled = true
-    private var outputEnabled = true
 
     // 录制态
     private var recording = false
     private var paused = false
     private var elapsedSeconds = 0
-    private var micLevel: Float = 0
     private var mixText: String?
     private var timer: Timer?
     private var recordStart = Date()
@@ -70,7 +62,7 @@ final class ControlBar: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        heightAnchor.constraint(equalToConstant: 63).isActive = true
+        heightAnchor.constraint(equalToConstant: 76).isActive = true
         buildNativeUI()
     }
 
@@ -110,7 +102,7 @@ final class ControlBar: NSView {
         outputBtn = makeField(4, 180)
         fieldBtns = [screenBtn, cameraBtn, audioBtn, layoutBtn, outputBtn]
         for b in fieldBtns {
-            b.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2).isActive = true
+            b.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4).isActive = true
         }
         screenBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22).isActive = true
         cameraBtn.leadingAnchor.constraint(equalTo: screenBtn.trailingAnchor, constant: 8).isActive = true
@@ -119,18 +111,6 @@ final class ControlBar: NSView {
         outputBtn.leadingAnchor.constraint(equalTo: layoutBtn.trailingAnchor, constant: 8).isActive = true
 
         // 麦克风电平：原生进度条（录制中可见）
-        micMeter = NSProgressIndicator()
-        micMeter.style = .bar
-        micMeter.isIndeterminate = false
-        micMeter.minValue = 0
-        micMeter.maxValue = 1
-        micMeter.wantsLayer = true
-        micMeter.layer?.backgroundColor = NSColor(white: 0.97, alpha: 0.9).cgColor
-        micMeter.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(micMeter)
-        micMeter.widthAnchor.constraint(equalToConstant: 60).isActive = true
-        micMeter.isHidden = true
-
         recordBtn = NSButton(frame: .zero)
         recordBtn.isBordered = false
         recordBtn.wantsLayer = true
@@ -145,21 +125,19 @@ final class ControlBar: NSView {
         recordBtn.target = self
         recordBtn.action = #selector(recordClicked)
 
-        micMeter.centerYAnchor.constraint(equalTo: recordBtn.centerYAnchor).isActive = true
-        micMeter.trailingAnchor.constraint(equalTo: recordBtn.leadingAnchor, constant: -8).isActive = true
-        outputBtn.trailingAnchor.constraint(lessThanOrEqualTo: micMeter.leadingAnchor, constant: -8).isActive = true
+        outputBtn.trailingAnchor.constraint(lessThanOrEqualTo: recordBtn.leadingAnchor, constant: -8).isActive = true
 
-        // 标题条放在最上层（玻璃是子视图会盖住自身 draw），且不拦鼠标。
-        let captionStrip = CaptionStrip()
-        captionStrip.bar = self
-        captionStrip.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(captionStrip)
-        NSLayoutConstraint.activate([
-            captionStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            captionStrip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            captionStrip.topAnchor.constraint(equalTo: topAnchor),
-            captionStrip.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        // 列标题：每条用约束对齐到对应选框（leading 对齐、底边贴选框顶），不手算坐标。
+        for (i, b) in fieldBtns.enumerated() {
+            let lab = CaptionLabel(text: Self.fieldCaptions[i])
+            lab.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(lab)
+            NSLayoutConstraint.activate([
+                lab.leadingAnchor.constraint(equalTo: b.leadingAnchor),
+                lab.bottomAnchor.constraint(equalTo: b.topAnchor, constant: -4),
+                lab.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            ])
+        }
         syncFieldTitles()
         syncRecordTitle()
     }
@@ -243,9 +221,6 @@ final class ControlBar: NSView {
         let sources = engine.sources
         let screenMenu = NSMenu(title: "屏幕 / 设备")
         screenMenu.autoenablesItems = false
-        let titleItem = NSMenuItem(title: Self.menuTitle("输入源", currentScreenTitle), action: nil, keyEquivalent: "")
-        titleItem.isEnabled = false
-        screenMenu.addItem(titleItem)
         func addScreenSection(_ title: String) {
             if !screenMenu.items.contains(where: { !$0.isSeparatorItem }) { screenMenu.addItem(.separator()) }
             let item = NSMenuItem.sectionHeader(title: title)
@@ -285,9 +260,6 @@ final class ControlBar: NSView {
 
         let camMenu = NSMenu(title: "摄像头")
         camMenu.autoenablesItems = false
-        let camTitleItem = NSMenuItem(title: Self.menuTitle("摄像头", currentCameraTitle), action: nil, keyEquivalent: "")
-        camTitleItem.isEnabled = false
-        camMenu.addItem(camTitleItem)
         let noneCam = NSMenuItem(title: "不使用摄像头", action: #selector(camItemPicked(_:)), keyEquivalent: "")
         noneCam.target = self
         noneCam.representedObject = ""
@@ -312,7 +284,6 @@ final class ControlBar: NSView {
         let mirrorItem = NSMenuItem(title: "开启水平镜像", action: #selector(toggleMirrorFromMenu(_:)), keyEquivalent: "")
         mirrorItem.target = self
         mirrorItem.state = currentMirrorState ? .on : .off
-        mirrorItem.isEnabled = cameraEnabled
         camMenu.addItem(mirrorItem)
         let camListSig = camMenu.items.map(\.title).joined(separator: "\u{1F}") + engine.selectedCameraID + "\(currentMirrorState)"
         if camListSig != frameCameraSignature {
@@ -340,9 +311,6 @@ final class ControlBar: NSView {
         let saved = OutputSetting(res: engine?.resOption ?? OutputSettingStore.current.res,
                                   fps: engine?.frameRate ?? OutputSettingStore.current.fps)
         let m = NSMenu(title: "输出设置")
-        let title = NSMenuItem(title: Self.menuTitle("输出设置", saved.menuName), action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        m.addItem(title)
         addHeader(in: m, title: "视频编码")
         for codec in VideoCodec.allCases {
             addChoice(in: m, title: codec.menuName, object: codec, action: #selector(pickCodec(_:)),
@@ -367,6 +335,7 @@ final class ControlBar: NSView {
     }
 
     @objc private func chooseExportDirectory() {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         (NSApp.delegate as? AppDelegate)?.mainWindowController?.openSettings()
     }
     @objc private func revealExportDirectory() {
@@ -386,9 +355,6 @@ final class ControlBar: NSView {
             }
         }
         let m = NSMenu(title: "音频输入")
-        let title = NSMenuItem(title: Self.menuTitle("音频输入", currentAudioTitle), action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        m.addItem(title)
         addHeader(in: m, title: "麦克风")
         addChoice(in: m, title: "不使用麦克风", object: "", action: #selector(pickMic(_:)), marked: engine.micInputID == nil)
         for item in engine.sources.mics {
@@ -407,9 +373,6 @@ final class ControlBar: NSView {
         guard let engine else { return }
         let m = NSMenu()
         m.autoenablesItems = false
-        let titleItem = NSMenuItem(title: Self.menuTitle("布局", engine.layout.menuName), action: nil, keyEquivalent: "")
-        titleItem.isEnabled = false
-        m.addItem(titleItem)
         var lastSection: LayoutSection?
         for mode in LayoutMode.allCases {
             if mode.section != lastSection {
@@ -430,11 +393,12 @@ final class ControlBar: NSView {
     // MARK: - 动作
 
     @objc private func screenItemPicked(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let id = sender.representedObject as? String else { return }
         currentSourceSelection = id
         currentScreenTitle = sender.title
         engine?.selectScreen(parse(id))
-        syncFieldTitles()
+        rebuildMenus()
         needsDisplay = true
     }
 
@@ -443,11 +407,12 @@ final class ControlBar: NSView {
         currentCameraTitle = sender.title
         engine?.selectCamera(extractID(id))
         engine?.startCaptureSessionIfNeeded()
-        syncFieldTitles()
+        rebuildMenus()
         needsDisplay = true
     }
 
     @objc private func pickMic(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let engine, let raw = sender.representedObject as? String else { return }
         let id = extractID(raw)
         engine.selectMic(id.isEmpty ? nil : id)
@@ -472,17 +437,20 @@ final class ControlBar: NSView {
     }
 
     @objc private func pickCodec(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let codec = sender.representedObject as? VideoCodec else { return }
         OutputSettingStore.codec = codec
         rebuildMenus()
     }
 
     @objc private func pickResolution(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let r = sender.representedObject as? ResOption else { return }
         applyOutputSetting(OutputSetting(res: r, fps: OutputSettingStore.current.fps), engine: engine)
     }
 
     @objc private func pickFrameRate(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let fps = sender.representedObject as? Int else { return }
         applyOutputSetting(OutputSetting(res: OutputSettingStore.current.res, fps: fps), engine: engine)
     }
@@ -501,6 +469,7 @@ final class ControlBar: NSView {
     }
 
     @objc private func pickSystemAudio(_ sender: NSMenuItem) {
+        guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let engine else { return }
         engine.setSystemAudioEnabled(!engine.captureSystemAudio)
         rebuildAudioMenu()
@@ -564,7 +533,6 @@ final class ControlBar: NSView {
                 currentScreenTitle = "选择输入源…"
             }
         }
-        screenMenu?.items.first?.title = Self.menuTitle("输入源", currentScreenTitle)
         for it in screenMenu?.items ?? [] where it.action == #selector(screenItemPicked(_:)) {
             it.state = repID(it.representedObject as? String ?? "") == engine.selectedSourceID ? .on : .off
         }
@@ -577,12 +545,27 @@ final class ControlBar: NSView {
                 currentCameraTitle = "不使用摄像头"
             }
         }
-        cameraMenu?.items.first?.title = Self.menuTitle("摄像头", currentCameraTitle)
         for it in cameraMenu?.items ?? [] where it.action == #selector(camItemPicked(_:)) {
             it.state = repID(it.representedObject as? String ?? "") == engine.selectedCameraID ? .on : .off
         }
         for it in cameraMenu?.items ?? [] where it.title == "不使用摄像头" {
             it.state = engine.selectedCameraID.isEmpty ? .on : .off
+        }
+        applyRecordingDimming()
+    }
+
+    /// 录制中锁定字段的菜单：仅当前选项保持亮色，其余灰显（仍可查看，点击时提示）。
+    private func applyRecordingDimming() {
+        for menu in [screenMenu, audioMenu, outputMenu] {
+            for it in menu?.items ?? [] where it.action != nil {
+                if recording && it.state != .on {
+                    it.attributedTitle = NSAttributedString(string: it.title, attributes: [
+                        .foregroundColor: NSColor(white: 0.55, alpha: 1),
+                    ])
+                } else {
+                    it.attributedTitle = nil
+                }
+            }
         }
     }
 
@@ -604,13 +587,11 @@ final class ControlBar: NSView {
         timer?.invalidate()
         timer = nil
         recording = isRecording
-        micMeter?.isHidden = !isRecording
         if !isRecording {
             elapsedSeconds = 0
-            micLevel = 0
             paused = false
         }
-        setMenusEnabled(!isRecording)
+        rebuildMenus()
         syncRecordTitle()
         if isRecording {
             recordStart = Date()
@@ -622,24 +603,6 @@ final class ControlBar: NSView {
             }
         }
     }
-
-    private func setMenusEnabled(_ enabled: Bool) {
-        screenEnabled = enabled
-        cameraEnabled = enabled
-        audioEnabled = enabled
-        // 布局保持可用：录制中允许同组内切换（条目级启用在 rebuildLayoutMenu 里）。
-        outputEnabled = enabled
-        for b in fieldBtns {
-            // 布局与摄像头录制中也可改（同组布局、摄像头即换即合）；其余录制中禁用。
-            b.isEnabled = b === screenBtn ? screenEnabled
-                : b === audioBtn ? audioEnabled
-                : b === outputBtn ? outputEnabled : true
-        }
-        audioMenu?.items.forEach { if $0.action != nil { $0.isEnabled = enabled } }
-    }
-
-    /// 标题条自绘用的选框 frame（ControlBar 坐标系）。
-    func fieldCaptionFrames() -> [NSRect] { fieldBtns.map(\.frame) }
 
     // MARK: - 状态栏菜单复用入口（与底栏动作同一套逻辑）
 
@@ -755,8 +718,7 @@ final class ControlBar: NSView {
     }
 
     func setMicLevel(_ v: Float) {
-        micLevel = v
-        micMeter?.doubleValue = Double(max(0, min(1, v)))
+        // 电平表已按用户要求移除；保留入口给音频回调。
     }
 
     func setMixProgress(_ p: Double?) {
@@ -765,24 +727,27 @@ final class ControlBar: NSView {
     }
 }
 
-/// 标题条：在选框上方自绘列小标题。玻璃是兄弟子视图会盖住 ControlBar 自身的
-/// draw()，故标题单独放一个最上层子视图；不拦截鼠标。
+/// 列小标题：自绘单行小字；位置由外部约束对齐到对应选框，不拦鼠标。
 @MainActor
-final class CaptionStrip: NSView {
-    weak var bar: ControlBar?
+final class CaptionLabel: NSView {
+    let text: String
+
+    init(text: String) {
+        self.text = text
+        super.init(frame: .zero)
+        heightAnchor.constraint(equalToConstant: 15).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let frames = bar?.fieldCaptionFrames() else { return }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor(white: 0.95, alpha: 0.95),
         ]
-        for (i, r) in frames.enumerated() where r.maxY > 0 {
-            let s = ControlBar.fieldCaptions[i] as NSString
-            s.draw(at: NSPoint(x: r.minX, y: r.maxY + 5), withAttributes: attrs)
-        }
+        (text as NSString).draw(at: NSPoint(x: 0, y: (bounds.height - 13) / 2), withAttributes: attrs)
     }
 }
 
