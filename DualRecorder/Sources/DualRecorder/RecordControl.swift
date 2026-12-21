@@ -31,7 +31,7 @@ struct RecordControl: View {
                     .frame(width: model.isRecording ? 98 : 150, height: 44)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(Self.capsuleRed), in: .capsule)
+            .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)), in: .capsule)
             // 闲置（含混音进度）时持有形变 ID：停止录制瞬间圆钮形变融回胶囊。
             .modifier(RecordKnobID(active: !model.isRecording, space: morphNS))
 
@@ -47,7 +47,7 @@ struct RecordControl: View {
                 // 玻璃先包住 44×44 按钮（圆盘与符号同心），再用 padding 定位。
                 .glassEffect(.regular.tint(Color.clear), in: .circle)
                 .glassEffectID(Self.knobID, in: morphNS)
-                .padding(.trailing, 128)
+                .padding(.trailing, 106)
             }
         }
         .frame(width: 172, height: 44, alignment: .trailing)

@@ -159,3 +159,11 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
    .padding 定位之前套用，否则圆盘会 inscribe 进含 padding 的大框导致符号与圆盘分离）。
 3. 邻近玻璃会被系统液态玻璃合并染红：圆钮显式 tint .clear 保持中性。
 4. 无相机源时 CanvasView.pipLayout 返回 nil，隐形画中画不再可拖。
+
+## 十四、录制控件几何与质感收尾（2026-12-22）
+
+1. 圆钮圆心对齐闲置胶囊左圆角圆心：宿主视图已内缩 22pt，padding 需 106 而非 128
+   （圆心距容器右缘 = padding + 半径）。实测圆心与闲置左圆角圆心差 3px 内。
+2. 胶囊玻璃 tint 用 capsuleRed.opacity(0.85)：满饱和 tint 会把液态玻璃渲染成实色平涂，
+   降饱和后恢复玻璃深浅渐变。
+3. 圆钮 tint .clear 保持系统默认底色（深色环境深/浅色环境浅），符号红色 pause/play.fill。
