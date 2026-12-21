@@ -146,6 +146,10 @@ final class CanvasView: NSView {
     override func mouseMoved(with event: NSEvent) {
         if let layout = pipLayout(), layout.rect.contains(convert(event.locationInWindow, from: nil)) {
             NSCursor.openHand.set()
+        } else {
+            // .set() 替换式光标不会自动恢复：离开小窗必须显式换回箭头，
+            // 否则手套会残留在可拖拽区域外。
+            NSCursor.arrow.set()
         }
     }
 
