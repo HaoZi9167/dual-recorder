@@ -63,6 +63,7 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 3. **默认源**：启动自动选主屏幕；摄像头、麦克风默认「不使用」（菜单加「不使用摄像头」项、标题同步）；系统音频默认开。
 4. 录制中布局菜单禁用态刷新、电平表横置、导出路径归一化（波浪号/相对路径展开）、下拉标题同步修复等均已落地并实测。
 5. 离线验证探针（合成 raw 调 `AudioMixdown.mix`）确认：单音轨源 → 1 视频 + 1 音频 mp4、hvc1、时长吻合；纯视频源 → 仅视频 mp4。
+6. **底栏下拉不可见修复**：底栏五个下拉在 macOS 27 上「AX 有坐标、菜单能弹、像素不画」。排查矩阵：layer 加非 nil backgroundColor 能画；rect 式 `draw(in:)` 文字不可靠；点式 `draw(at:)` 始终可靠。最终把 ControlBar 整体重写为**单一自绘 NSView**：`layout()` 纯计算列矩形（不用 NSStackView/子视图约束），`drawRect` 画标签/下拉框/标题/箭头/电平表/暂停/录制胶囊，`mouseDown` 命中测试后 `NSMenu.popUp` 弹菜单；动作选择器、菜单栏复用入口、标题同步逻辑全部保留。实测：五列 + 标题 + 胶囊齐全，点击弹菜单带勾选。
 
 ## 六、明早验收清单（屏幕锁着没跑的项）
 
@@ -81,6 +82,8 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 4. `CMSampleBufferCreate` 标签：`makeDataReadyCallback:refcon:`（没有 `sampleBufferData:`）。
 5. 读 block 数据用 `CMBlockBufferCopyDataBytes` + 自分配字节数组最稳；`CMBlockBufferGetDataPointer` 的 out 参数类型绕。
 6. `AudioMixdown.mix` 的 completion 派发到主线程：离线探针里主线程 `sem.wait()` 会死锁，要用 RunLoop 驱动。
+7. macOS 27 主窗口里 NSStackView + 原生控件（NSPopUpButton/NSTextField）合成不可靠：AX 有 bounds、菜单能弹，但像素完全不画；嵌套自绘子视图同样不画（连录制胶囊都消失过一次）。可画的组合：layer 设非 nil backgroundColor、或自绘 NSView 单视图 drawRect。文字用点式 `draw(at:)`，别用 rect 式 `draw(in:)`。
+8. 构建链陷阱再确认：`./build.sh | grep error; ./build.sh | tail -1 && 安装链` 在构建失败时仍会执行安装链（tail 退出码 0），装成旧包——安装前必须独立确认「✅ 构建完成」。
 
 ## 八、固定流程备忘
 
