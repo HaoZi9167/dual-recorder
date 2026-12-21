@@ -90,3 +90,29 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 - 构建安装：`cd DualRecorder && ./build.sh` → `rm -rf /Applications/DualRecorder.app && ditto build/DualRecorder.app /Applications/DualRecorder.app && touch` → lsregister -f → quit 旧进程 → `open` → sleep 4。
 - 主窗口标题：`Dual Recorder — 双通道录屏`；录像是 `~/Downloads`（实际输出目录 ExportPath，默认 Downloads）。
 - 约束：全中文输出；审批禁用（不请求 sandbox 升级/系统输入）；cua 元素 id 每次重读树后变；`cua_run_code` 顶层禁 return。
+
+## 九、底栏液态玻璃重做（2026-12-21 下午，用户回滚指令后重做）
+
+用户反馈原生控件路线渲染崩坏（整个程序不显示窗口/选框空框/录制按钮 null），要求先
+`git` 回滚验证再改。回滚 `f3b362a` 自绘版验证窗口正常后，按新设计重做：
+
+1. **整条底栏 = 液态玻璃**：`NSGlassEffectView`（`Glass.wrapper`）铺满底栏作背景兄弟节点；
+   视频画布约束直接到底（`canvas.bottom = content.bottom`），玻璃透出模糊画面到窗口底。
+2. **鼠标静止 2 秒自动隐藏**：MainWindowController 加本地事件监视器（mouseMoved/拖拽）唤醒；
+   录制中不隐藏。隐藏后视频直通窗口底。
+3. **列标题在选框上方**：CaptionStrip 最上层子视图自绘（玻璃子视图会盖住 ControlBar 自身
+   draw，故标题单独放最上层视图，hitTest 返回 nil 不拦鼠标）。
+4. **字段控件改原生 NSButton + 原生 NSMenu**：NSPopUpButton 在本窗口连内容带箭头都不画
+   （layer 0.97 白底也救不回）；NSButton（layer 非白底 + attributedTitle）内容可靠。点击
+   `NSMenu.popUp` 弹原生菜单；选择后 attributedTitle 同步（修复「选了摄像头标题不变」）。
+5. **录制胶囊**：`isBordered = false` 去掉默认 bezel 的矩形遮罩；标题 `●  录制` / `●  m:ss`
+   —— 修复 `String(format: "●  %@", Int)` 把 Int 喂给 %@ 显示成 `(null)` 的 bug（改 `%d:%02d`）。
+6. **菜单首行标题不可选**：五个菜单的标题行 `isEnabled = false`（灰显、不响应点击）。
+7. **摄像头小窗（PiP）出现/消失动画**：Engine 加 `pipAnim/pipAnimTarget`（renderTick 每帧向
+   目标收敛约 0.25s），Compositor `cameraScale` 绕小窗中心缩放；进度归零彻底停画，修复
+   「不使用摄像头后小窗停在最后一帧」。selectCamera 不再立即清 `_cameraFrame`（动画需要旧帧）。
+8. **录制中可切摄像头**：setMenusEnabled 里摄像头按钮与摄像头菜单保持可用（布局本就可切）；
+   实测录制中切到 MacBook Air 相机：字段标题更新、小窗进合成画面、文件有效（70s mp4）。
+9. 新踩坑：**约束不能在 addSubview 之前激活**（recordBtn 先约束后 addSubview 会卡死主线程，
+   表现为「程序不显示窗口、主线程空闲、无崩溃」）；NSLog 在此环境 stderr 不可靠，打点用
+   FileHandle.standardError.write；cua 坐标点击/drag 前必须刚截过图（SCREENSHOT_REQUIRED）。

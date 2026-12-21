@@ -1,18 +1,18 @@
 import AppKit
 
-/// 底部控制条：源选择、布局、输出设置、音频输入、录制按钮。
+/// 底部控制条：整条液态玻璃底板（NSGlassEffectView 作背景兄弟节点铺满底栏），
+/// 视频画布延伸到底栏之下直至窗口底部，玻璃透出模糊视频。
 ///
-/// 渲染注意（macOS 27 实测）：本窗口里 NSStackView + 原生控件（NSPopUpButton /
-/// NSTextField / 乃至嵌套自绘视图）组合会出现「AX 有坐标、像素不画」或整体布局
-/// 塌缩（连自绘录制胶囊都消失）。因此底栏改为**单一自绘 NSView**：
-/// 所有列、下拉框、胶囊按钮、电平表都在 drawRect 里画，mouseDown 做命中测试，
-/// 菜单仍用 NSMenu.popUp 弹出，动作选择器与菜单栏共用同一套逻辑。
+/// 渲染实测（macOS 27 本窗口）：
+/// - 无 layer 的原生控件像素完全不画；layer + 非白底才画内容（录制红胶囊实证）；
+/// - NSGlassEffectView 的 contentView 内放原生控件会卡死主线程 → 玻璃只作背景；
+/// - NSPopUpButton 在本窗口连内容带箭头都不画 → 字段改用原生 NSButton（点击弹原生 NSMenu）；
+/// - 约束不能在 addSubview 之前激活（会卡死主线程）。
+/// 列标题（输入源/摄像头/…）自绘小字置于选框上方（draw(at:) 点式绘制可靠）。
+/// 鼠标静止 2 秒自动隐藏底栏（录制中不隐藏）；暂停按钮已按需求移除。
 @MainActor
 final class ControlBar: NSView {
     weak var engine: Engine?
-
-    // 命中类型
-    private enum Kind: Int { case screen, camera, audio, layout, output, record, pause }
 
     // 列标题与当前选项
     private var currentScreenTitle = "选择输入源…"
@@ -23,12 +23,22 @@ final class ControlBar: NSView {
     private var currentMicSelection: String?
     private var currentMirrorState = true
 
-    // 菜单（popUp 弹出用）
+    // 菜单（原生 NSMenu，点字段按钮弹出）
     private var screenMenu: NSMenu?
     private var cameraMenu: NSMenu?
     private var audioMenu: NSMenu?
     private var layoutMenu: NSMenu?
     private var outputMenu: NSMenu?
+
+    // 原生控件引用
+    private var screenBtn: NSButton!
+    private var cameraBtn: NSButton!
+    private var audioBtn: NSButton!
+    private var layoutBtn: NSButton!
+    private var outputBtn: NSButton!
+    private var fieldBtns: [NSButton] = []
+    private var micMeter: NSProgressIndicator!
+    private var recordBtn: NSButton!
 
     // 启用状态（录制中部分禁用）
     private var screenEnabled = true
@@ -51,260 +61,154 @@ final class ControlBar: NSView {
     private var frameAudioSignature = ""
     private var frameCameraSignature = ""
 
+    // 自动隐藏
+    private var hideTimer: Timer?
+
+    static let fieldCaptions = ["输入源", "摄像头", "音频输入", "布局", "输出设置"]
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         heightAnchor.constraint(equalToConstant: 63).isActive = true
+        buildNativeUI()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // MARK: - 布局（纯计算，不用 Auto Layout 子视图）
+    /// 整条玻璃底板 + 原生控件组装。
+    private func buildNativeUI() {
+        let glass = Glass.wrapper(around: NSView(), cornerRadius: 0)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.topAnchor.constraint(equalTo: topAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
 
-    private struct Column {
-        var kind: Kind
-        var caption: String
-        var title: String
-        var rect: NSRect
-        var enabled: Bool
+        func makeField(_ tag: Int, _ maxWidth: CGFloat) -> NSButton {
+            let b = NSButton(frame: .zero)
+            b.isBordered = false
+            b.wantsLayer = true
+            b.layer?.backgroundColor = NSColor(white: 0.97, alpha: 0.9).cgColor
+            b.layer?.cornerRadius = 7
+            b.tag = tag
+            b.target = self
+            b.action = #selector(fieldClicked(_:))
+            b.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(b)
+            b.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            b.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth).isActive = true
+            return b
+        }
+        screenBtn = makeField(0, 420)
+        cameraBtn = makeField(1, 200)
+        audioBtn = makeField(2, 238)
+        layoutBtn = makeField(3, 200)
+        outputBtn = makeField(4, 180)
+        fieldBtns = [screenBtn, cameraBtn, audioBtn, layoutBtn, outputBtn]
+        for b in fieldBtns {
+            b.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2).isActive = true
+        }
+        screenBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22).isActive = true
+        cameraBtn.leadingAnchor.constraint(equalTo: screenBtn.trailingAnchor, constant: 8).isActive = true
+        audioBtn.leadingAnchor.constraint(equalTo: cameraBtn.trailingAnchor, constant: 8).isActive = true
+        layoutBtn.leadingAnchor.constraint(equalTo: audioBtn.trailingAnchor, constant: 8).isActive = true
+        outputBtn.leadingAnchor.constraint(equalTo: layoutBtn.trailingAnchor, constant: 8).isActive = true
+
+        // 麦克风电平：原生进度条（录制中可见）
+        micMeter = NSProgressIndicator()
+        micMeter.style = .bar
+        micMeter.isIndeterminate = false
+        micMeter.minValue = 0
+        micMeter.maxValue = 1
+        micMeter.wantsLayer = true
+        micMeter.layer?.backgroundColor = NSColor(white: 0.97, alpha: 0.9).cgColor
+        micMeter.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(micMeter)
+        micMeter.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        micMeter.isHidden = true
+
+        recordBtn = NSButton(frame: .zero)
+        recordBtn.isBordered = false
+        recordBtn.wantsLayer = true
+        recordBtn.layer?.backgroundColor = NSColor(red: 0.93, green: 0.28, blue: 0.23, alpha: 1).cgColor
+        recordBtn.layer?.cornerRadius = 21
+        recordBtn.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(recordBtn)
+        recordBtn.widthAnchor.constraint(equalToConstant: 145).isActive = true
+        recordBtn.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        recordBtn.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2).isActive = true
+        recordBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22).isActive = true
+        recordBtn.target = self
+        recordBtn.action = #selector(recordClicked)
+
+        micMeter.centerYAnchor.constraint(equalTo: recordBtn.centerYAnchor).isActive = true
+        micMeter.trailingAnchor.constraint(equalTo: recordBtn.leadingAnchor, constant: -8).isActive = true
+        outputBtn.trailingAnchor.constraint(lessThanOrEqualTo: micMeter.leadingAnchor, constant: -8).isActive = true
+
+        // 标题条放在最上层（玻璃是子视图会盖住自身 draw），且不拦鼠标。
+        let captionStrip = CaptionStrip()
+        captionStrip.bar = self
+        captionStrip.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(captionStrip)
+        NSLayoutConstraint.activate([
+            captionStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            captionStrip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            captionStrip.topAnchor.constraint(equalTo: topAnchor),
+            captionStrip.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        syncFieldTitles()
+        syncRecordTitle()
     }
 
-    private static func captionWidth(_ s: String) -> CGFloat {
-        let size = (s as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)])
-        return ceil(size.width)
+    /// 下拉按钮显示标题 = 列标签 · 当前值（标签并入原生按钮，零自绘）。
+    static func menuTitle(_ caption: String, _ value: String) -> String {
+        value.isEmpty ? caption : caption + " · " + value
     }
 
-    private static func titleWidth(_ s: String) -> CGFloat {
-        let size = (s as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
-        return ceil(size.width)
+    // MARK: - 字段点击弹原生菜单
+
+    @objc private func fieldClicked(_ sender: NSButton) {
+        let menus = [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu]
+        guard sender.tag >= 0, sender.tag < menus.count, let menu = menus[sender.tag] else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 6), in: sender)
     }
 
-    private func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { min(max(v, lo), hi) }
-
-    /// 计算五个下拉列 + 暂停 + 录制胶囊的矩形。
-    private func computeColumns() -> (cols: [Column], record: NSRect, pause: NSRect?) {
-        let W = bounds.width
-        let H = bounds.height
-        let fieldH: CGFloat = 26
-        let fieldY: CGFloat = 10
-        let spacing: CGFloat = 8
-        let inset: CGFloat = 18
-        let recordW: CGFloat = 145
-
-        var widths: [CGFloat] = [
-            clamp(Self.titleWidth(currentScreenTitle) + 46, 170, 420),
-            clamp(Self.titleWidth(currentCameraTitle) + 46, 120, 200),
-            clamp(Self.titleWidth(currentAudioTitle) + 46, 178, 238),
-            clamp(Self.titleWidth(layoutTitle) + 46, 140, 200),
-            clamp(Self.titleWidth(outputTitle) + 46, 120, 180),
+    private func syncFieldTitles() {
+        let saved = OutputSetting(res: engine?.resOption ?? OutputSettingStore.current.res,
+                                  fps: engine?.frameRate ?? OutputSettingStore.current.fps)
+        let values = [currentScreenTitle, currentCameraTitle, currentAudioTitle,
+                      engine?.layout.menuName ?? "选择布局…", saved.menuName]
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12),
+            .foregroundColor: NSColor(white: 0.15, alpha: 1),
         ]
-        let pauseW: CGFloat = recording ? 34 : 0
-        let mixW: CGFloat = mixText != nil ? 130 : 0
-        // 右起固定：录制胶囊贴右内边距
-        let recordRect = NSRect(x: W - inset - recordW, y: 8, width: recordW, height: 42)
-        // 左侧可用宽度（含间隔）
-        let rightLimit = recordRect.minX - spacing
-        var total = widths.reduce(0, +) + spacing * CGFloat(widths.count - 1)
-        if pauseW > 0 { total += spacing + pauseW }
-        if mixW > 0 { total += spacing + mixW }
-        // 超宽时按顺序压缩屏幕/音频列（其余保持 min）
-        let mins: [CGFloat] = [170, 120, 178, 140, 120]
-        var overflow = (inset + total + spacing) - rightLimit
-        if overflow > 0 {
-            let order = [0, 2, 1, 3, 4]
-            for i in order {
-                guard overflow > 0 else { break }
-                let room = widths[i] - mins[i]
-                if room > 0 {
-                    let cut = min(room, overflow)
-                    widths[i] -= cut
-                    overflow -= cut
-                }
-            }
+        for (b, v) in zip(fieldBtns, values) {
+            b.attributedTitle = NSAttributedString(string: v + "  ▾", attributes: attrs)
         }
-        var x = inset
-        let captions = ["输入源", "摄像头", "音频输入", "布局", "输出设置"]
-        let kinds: [Kind] = [.screen, .camera, .audio, .layout, .output]
-        let titles = [currentScreenTitle, currentCameraTitle, currentAudioTitle, layoutTitle, outputTitle]
-        var enableds = [screenEnabled, cameraEnabled, audioEnabled, true, outputEnabled]
-        var cols: [Column] = []
-        for i in 0..<5 {
-            cols.append(Column(kind: kinds[i], caption: captions[i], title: titles[i],
-                               rect: NSRect(x: x, y: fieldY, width: widths[i], height: fieldH),
-                               enabled: enableds[i]))
-            x += widths[i] + spacing
-        }
-        _ = enableds
-        var pauseRect: NSRect?
-        if pauseW > 0 {
-            pauseRect = NSRect(x: x - spacing + spacing - pauseW - spacing, y: fieldY, width: pauseW, height: fieldH)
-            pauseRect = NSRect(x: recordRect.minX - spacing - pauseW, y: fieldY, width: pauseW, height: fieldH)
-        }
-        return (cols, recordRect, pauseRect)
-    }
-
-    private var layoutTitle: String { engine?.layout.menuName ?? "选择布局…" }
-    private var outputTitle: String { layoutOutputTitle }
-    private var layoutOutputTitle: String {
-        let r = engine?.resOption ?? OutputSettingStore.current.res
-        let f = engine?.frameRate ?? OutputSettingStore.current.fps
-        return OutputSetting(res: r, fps: f).menuName
-    }
-
-    override func layout() {
-        super.layout()
         needsDisplay = true
     }
 
-    // MARK: - 绘制
-
-    override func draw(_ dirtyRect: NSRect) {
-        let (cols, recordRect, pauseRect) = computeColumns()
-        let H = bounds.height
-        let capH: CGFloat = 14
-        let capY: CGFloat = 39
-
-        for col in cols {
-            // 标签
-            drawText(col.caption, font: .systemFont(ofSize: 11),
-                     color: NSColor(white: 0.45, alpha: 1),
-                     rect: NSRect(x: col.rect.minX, y: capY, width: Self.captionWidth(col.caption) + 24, height: capH))
-            // 字段框
-            let path = NSBezierPath(roundedRect: col.rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-            (col.enabled ? NSColor.white : NSColor(white: 0.96, alpha: 1)).setFill()
-            path.fill()
-            NSColor(white: 0.82, alpha: 1).setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            drawText(col.title, font: .systemFont(ofSize: 12),
-                     color: col.enabled ? NSColor.black : NSColor(white: 0.65, alpha: 1),
-                     rect: col.rect.insetBy(dx: 10, dy: 4))
-            // 下箭头
-            let cx = col.rect.maxX - 16
-            let chevron = NSBezierPath()
-            chevron.move(to: NSPoint(x: cx, y: col.rect.midY + 2))
-            chevron.line(to: NSPoint(x: cx + 5, y: col.rect.midY - 3))
-            chevron.line(to: NSPoint(x: cx + 10, y: col.rect.midY + 2))
-            (col.enabled ? NSColor(white: 0.45, alpha: 1) : NSColor(white: 0.65, alpha: 1)).setStroke()
-            chevron.lineWidth = 1.5
-            chevron.lineCapStyle = .round
-            chevron.lineJoinStyle = .round
-            chevron.stroke()
-        }
-
-        // 麦克风电平表：音频列标签右侧横条（录制中可见）
-        if recording, let audioCol = cols.first(where: { $0.kind == .audio }) {
-            let meterX = audioCol.rect.minX + Self.captionWidth(audioCol.caption) + 8
-            let meterRect = NSRect(x: meterX, y: capY + 5, width: 60, height: 5)
-            NSColor.quaternaryLabelColor.setFill()
-            NSBezierPath(roundedRect: meterRect, xRadius: 2.5, yRadius: 2.5).fill()
-            let w = meterRect.width * CGFloat(min(max(micLevel, 0), 1))
-            if w > 1 {
-                (micLevel > 0.85 ? NSColor.systemOrange : NSColor.systemGreen).setFill()
-                NSBezierPath(roundedRect: NSRect(x: meterRect.minX, y: meterRect.minY, width: w, height: meterRect.height),
-                             xRadius: 2.5, yRadius: 2.5).fill()
-            }
-        }
-
-        // 混音进度文字
-        if let mixText, let pauseRect {
-            drawText(mixText, font: .systemFont(ofSize: 11), color: NSColor(white: 0.45, alpha: 1),
-                     rect: NSRect(x: pauseRect.minX - 8 - 130, y: 10, width: 130, height: 26), center: true)
-        }
-
-        // 暂停按钮
-        if let pauseRect {
-            let path = NSBezierPath(roundedRect: pauseRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-            NSColor(white: 0.92, alpha: 1).setFill()
-            path.fill()
-            drawText(paused ? "▶" : "⏸", font: .systemFont(ofSize: 13), color: NSColor.labelColor,
-                     rect: pauseRect, center: true)
-        }
-
-        // 录制胶囊
-        drawRecordCapsule(recordRect)
+    @objc private func recordClicked() {
+        toggleRecording()
     }
 
-    private func drawRecordCapsule(_ rect: NSRect) {
-        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        NSColor(red: 0.93, green: 0.28, blue: 0.23, alpha: 1).setFill()
-        path.fill()
+    private func syncRecordTitle() {
         let label: String
-        if recording {
-            let s = elapsedSeconds
-            label = String(format: "%02d:%02d", s / 60, s % 60)
+        if let mixText {
+            label = mixText
+        } else if recording {
+            label = String(format: "●  %d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
         } else {
-            label = "录制"
+            label = "●  录制"
         }
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+        recordBtn.attributedTitle = NSAttributedString(string: label, attributes: [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
             .foregroundColor: NSColor.white,
-        ]
-        let size = (label as NSString).size(withAttributes: attrs)
-        let dotR: CGFloat = 4.5
-        let gap: CGFloat = 8
-        let totalW = dotR * 2 + gap + size.width
-        let startX = rect.midX - totalW / 2
-        // 白点（录制中改成实心方块更直观？保持圆点 + 计时）
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: NSRect(x: startX, y: rect.midY - dotR, width: dotR * 2, height: dotR * 2)).fill()
-        (label as NSString).draw(at: NSPoint(x: startX + dotR * 2 + gap, y: rect.midY - size.height / 2), withAttributes: attrs)
-    }
-
-    /// 点式绘制文字（rect 式 draw(in:) 在本窗口合成不可靠，胶囊按钮的点式一直正常）。
-    private func drawText(_ s: String, font: NSFont, color: NSColor, rect: NSRect, center: Bool = false) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let ns = s as NSString
-        let size = ns.size(withAttributes: attrs)
-        // 超宽手动截断加省略号
-        var shown = s
-        if size.width > rect.width {
-            let maxW = rect.width - 12
-            let nsCut = s as NSString
-            var len = nsCut.length
-            while len > 0 {
-                let w = (nsCut.substring(to: len) as NSString).size(withAttributes: attrs).width
-                if w <= maxW { break }
-                len -= 1
-            }
-            shown = nsCut.substring(to: len) + "…"
-        }
-        let shownSize = (shown as NSString).size(withAttributes: attrs).width
-        let x = center ? rect.midX - shownSize / 2 : rect.minX
-        let y = rect.midY - size.height / 2
-        (shown as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attrs)
-    }
-
-    // MARK: - 命中测试
-
-    override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        let (cols, recordRect, pauseRect) = computeColumns()
-        for col in cols where col.rect.contains(p) {
-            guard col.enabled else { return }
-            switch col.kind {
-            case .screen: popMenu(screenMenu, at: col.rect)
-            case .camera: popMenu(cameraMenu, at: col.rect)
-            case .audio: popMenu(audioMenu, at: col.rect)
-            case .layout: popMenu(layoutMenu, at: col.rect)
-            case .output: popMenu(outputMenu, at: col.rect)
-            case .record, .pause: break
-            }
-            return
-        }
-        if recordRect.contains(p) {
-            toggleRecording()
-            return
-        }
-        if let pauseRect, pauseRect.contains(p) {
-            pauseToggled()
-        }
-    }
-
-    private func popMenu(_ menu: NSMenu?, at rect: NSRect) {
-        guard let menu else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: -4), in: self)
+        ])
     }
 
     // MARK: - 菜单构建
@@ -326,7 +230,12 @@ final class ControlBar: NSView {
         let outputSignature = "\(engine.resOption.rawValue)|\(engine.frameRate)|\(ExportPath.directory.path)"
         if outputSignature != frameOutputSignature { frameOutputSignature = outputSignature; rebuildOutputMenu() }
         syncSelectionTitles()
-        needsDisplay = true
+        screenBtn.menu = screenMenu
+        cameraBtn.menu = cameraMenu
+        audioBtn.menu = audioMenu
+        layoutBtn.menu = layoutMenu
+        outputBtn.menu = outputMenu
+        syncFieldTitles()
     }
 
     private func rebuildScreenMenu() {
@@ -334,8 +243,8 @@ final class ControlBar: NSView {
         let sources = engine.sources
         let screenMenu = NSMenu(title: "屏幕 / 设备")
         screenMenu.autoenablesItems = false
-        let titleItem = NSMenuItem(title: currentScreenTitle, action: nil, keyEquivalent: "")
-        titleItem.isEnabled = true
+        let titleItem = NSMenuItem(title: Self.menuTitle("输入源", currentScreenTitle), action: nil, keyEquivalent: "")
+        titleItem.isEnabled = false
         screenMenu.addItem(titleItem)
         func addScreenSection(_ title: String) {
             if !screenMenu.items.contains(where: { !$0.isSeparatorItem }) { screenMenu.addItem(.separator()) }
@@ -376,8 +285,8 @@ final class ControlBar: NSView {
 
         let camMenu = NSMenu(title: "摄像头")
         camMenu.autoenablesItems = false
-        let camTitleItem = NSMenuItem(title: currentCameraTitle, action: nil, keyEquivalent: "")
-        camTitleItem.isEnabled = true
+        let camTitleItem = NSMenuItem(title: Self.menuTitle("摄像头", currentCameraTitle), action: nil, keyEquivalent: "")
+        camTitleItem.isEnabled = false
         camMenu.addItem(camTitleItem)
         let noneCam = NSMenuItem(title: "不使用摄像头", action: #selector(camItemPicked(_:)), keyEquivalent: "")
         noneCam.target = self
@@ -431,8 +340,8 @@ final class ControlBar: NSView {
         let saved = OutputSetting(res: engine?.resOption ?? OutputSettingStore.current.res,
                                   fps: engine?.frameRate ?? OutputSettingStore.current.fps)
         let m = NSMenu(title: "输出设置")
-        let title = NSMenuItem(title: saved.menuName, action: nil, keyEquivalent: "")
-        title.isEnabled = true
+        let title = NSMenuItem(title: Self.menuTitle("输出设置", saved.menuName), action: nil, keyEquivalent: "")
+        title.isEnabled = false
         m.addItem(title)
         addHeader(in: m, title: "视频编码")
         for codec in VideoCodec.allCases {
@@ -477,8 +386,8 @@ final class ControlBar: NSView {
             }
         }
         let m = NSMenu(title: "音频输入")
-        let title = NSMenuItem(title: currentAudioTitle, action: nil, keyEquivalent: "")
-        title.isEnabled = true
+        let title = NSMenuItem(title: Self.menuTitle("音频输入", currentAudioTitle), action: nil, keyEquivalent: "")
+        title.isEnabled = false
         m.addItem(title)
         addHeader(in: m, title: "麦克风")
         addChoice(in: m, title: "不使用麦克风", object: "", action: #selector(pickMic(_:)), marked: engine.micInputID == nil)
@@ -498,6 +407,9 @@ final class ControlBar: NSView {
         guard let engine else { return }
         let m = NSMenu()
         m.autoenablesItems = false
+        let titleItem = NSMenuItem(title: Self.menuTitle("布局", engine.layout.menuName), action: nil, keyEquivalent: "")
+        titleItem.isEnabled = false
+        m.addItem(titleItem)
         var lastSection: LayoutSection?
         for mode in LayoutMode.allCases {
             if mode.section != lastSection {
@@ -521,17 +433,17 @@ final class ControlBar: NSView {
         guard let id = sender.representedObject as? String else { return }
         currentSourceSelection = id
         currentScreenTitle = sender.title
-        screenMenu?.items.first?.title = sender.title
         engine?.selectScreen(parse(id))
+        syncFieldTitles()
         needsDisplay = true
     }
 
     @objc private func camItemPicked(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         currentCameraTitle = sender.title
-        cameraMenu?.items.first?.title = sender.title
         engine?.selectCamera(extractID(id))
         engine?.startCaptureSessionIfNeeded()
+        syncFieldTitles()
         needsDisplay = true
     }
 
@@ -652,7 +564,7 @@ final class ControlBar: NSView {
                 currentScreenTitle = "选择输入源…"
             }
         }
-        screenMenu?.items.first?.title = currentScreenTitle
+        screenMenu?.items.first?.title = Self.menuTitle("输入源", currentScreenTitle)
         for it in screenMenu?.items ?? [] where it.action == #selector(screenItemPicked(_:)) {
             it.state = repID(it.representedObject as? String ?? "") == engine.selectedSourceID ? .on : .off
         }
@@ -665,7 +577,7 @@ final class ControlBar: NSView {
                 currentCameraTitle = "不使用摄像头"
             }
         }
-        cameraMenu?.items.first?.title = currentCameraTitle
+        cameraMenu?.items.first?.title = Self.menuTitle("摄像头", currentCameraTitle)
         for it in cameraMenu?.items ?? [] where it.action == #selector(camItemPicked(_:)) {
             it.state = repID(it.representedObject as? String ?? "") == engine.selectedCameraID ? .on : .off
         }
@@ -692,22 +604,23 @@ final class ControlBar: NSView {
         timer?.invalidate()
         timer = nil
         recording = isRecording
+        micMeter?.isHidden = !isRecording
         if !isRecording {
             elapsedSeconds = 0
             micLevel = 0
             paused = false
         }
         setMenusEnabled(!isRecording)
+        syncRecordTitle()
         if isRecording {
             recordStart = Date()
             let start = recordStart
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 self.elapsedSeconds = Int(Date().timeIntervalSince(start))
-                self.needsDisplay = true
+                self.syncRecordTitle()
             }
         }
-        needsDisplay = true
     }
 
     private func setMenusEnabled(_ enabled: Bool) {
@@ -716,9 +629,17 @@ final class ControlBar: NSView {
         audioEnabled = enabled
         // 布局保持可用：录制中允许同组内切换（条目级启用在 rebuildLayoutMenu 里）。
         outputEnabled = enabled
+        for b in fieldBtns {
+            // 布局与摄像头录制中也可改（同组布局、摄像头即换即合）；其余录制中禁用。
+            b.isEnabled = b === screenBtn ? screenEnabled
+                : b === audioBtn ? audioEnabled
+                : b === outputBtn ? outputEnabled : true
+        }
         audioMenu?.items.forEach { if $0.action != nil { $0.isEnabled = enabled } }
-        cameraMenu?.items.forEach { if $0.action != nil { $0.isEnabled = enabled } }
     }
+
+    /// 标题条自绘用的选框 frame（ControlBar 坐标系）。
+    func fieldCaptionFrames() -> [NSRect] { fieldBtns.map(\.frame) }
 
     // MARK: - 状态栏菜单复用入口（与底栏动作同一套逻辑）
 
@@ -769,6 +690,32 @@ final class ControlBar: NSView {
         toggleRecording()
     }
 
+    // MARK: - 鼠标静止自动隐藏（录制中不隐藏）
+
+    func userActivity() {
+        hideTimer?.invalidate()
+        if isHidden || alphaValue < 1 {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                self.animator().alphaValue = 1
+            } completionHandler: { [weak self] in
+                self?.isHidden = false
+            }
+            isHidden = false
+        }
+        guard !recording else { return }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
+            guard let self, !self.recording else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.3
+                self.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self else { return }
+                if !self.recording { self.isHidden = true }
+            })
+        }
+    }
+
     // MARK: - 弱提醒气泡
 
     private let toast = ToastView()
@@ -801,25 +748,41 @@ final class ControlBar: NSView {
         }
     }
 
-    // MARK: - 录前可见 / 暂停 / 混音进度
-
-    private func pauseToggled() {
-        engine?.togglePause()
-    }
+    // MARK: - 录制中可见 / 电平 / 混音进度
 
     func setPaused(_ isPaused: Bool) {
         paused = isPaused
-        needsDisplay = true
     }
 
     func setMicLevel(_ v: Float) {
         micLevel = v
-        needsDisplay = true
+        micMeter?.doubleValue = Double(max(0, min(1, v)))
     }
 
     func setMixProgress(_ p: Double?) {
-        mixText = p.map { "正在整理音频… \(Int($0 * 100))%" }
-        needsDisplay = true
+        mixText = p.map { "整理音频… \(Int($0 * 100))%" }
+        syncRecordTitle()
+    }
+}
+
+/// 标题条：在选框上方自绘列小标题。玻璃是兄弟子视图会盖住 ControlBar 自身的
+/// draw()，故标题单独放一个最上层子视图；不拦截鼠标。
+@MainActor
+final class CaptionStrip: NSView {
+    weak var bar: ControlBar?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let frames = bar?.fieldCaptionFrames() else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor(white: 0.95, alpha: 0.95),
+        ]
+        for (i, r) in frames.enumerated() where r.maxY > 0 {
+            let s = ControlBar.fieldCaptions[i] as NSString
+            s.draw(at: NSPoint(x: r.minX, y: r.maxY + 5), withAttributes: attrs)
+        }
     }
 }
 

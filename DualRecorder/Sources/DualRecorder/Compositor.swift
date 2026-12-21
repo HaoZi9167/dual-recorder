@@ -22,7 +22,8 @@ final class Compositor {
 
     func composite(screen: CVPixelBuffer?, camera: CVPixelBuffer?,
                    layout: LayoutMode, corner: Corner,
-                   outWidth: Int, outHeight: Int, mirrorCamera: Bool = false) -> Output? {
+                   outWidth: Int, outHeight: Int, mirrorCamera: Bool = false,
+                   cameraScale: CGFloat = 1) -> Output? {
         guard outWidth > 0, outHeight > 0 else { return nil }
 
         let canvas = CGRect(x: 0, y: 0, width: outWidth, height: outHeight)
@@ -36,10 +37,17 @@ final class Compositor {
                 let placed = fit(ciImage(from: screen), to: canvas)
                 result = placed.composited(over: result)
             }
-            if let camera {
+            if let camera, cameraScale > 0.01 {
                 let pipState = PiPPosition.current()
-                let pipRect = pipRect(canvas: canvas, normalized: pipState.position,
+                var pipRect = pipRect(canvas: canvas, normalized: pipState.position,
                                       scale: pipState.widthScale)
+                // 出现/消失动画：绕小窗中心缩放（0 消失 → 1 完全出现）。
+                if cameraScale < 1 {
+                    pipRect = CGRect(x: pipRect.midX - pipRect.width * cameraScale / 2,
+                                     y: pipRect.midY - pipRect.height * cameraScale / 2,
+                                     width: pipRect.width * cameraScale,
+                                     height: pipRect.height * cameraScale)
+                }
                 let cameraImage = ciImage(from: camera)
                 let source = mirrorCamera ? mirrored(cameraImage) : cameraImage
                 let placed = fillCrop(source, to: pipRect)

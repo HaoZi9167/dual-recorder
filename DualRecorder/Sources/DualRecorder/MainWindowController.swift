@@ -79,13 +79,20 @@ final class MainWindowController: NSWindowController {
             canvas.topAnchor.constraint(equalTo: content.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            // 画布停在底部控制条上方（控制条不再有整条玻璃底板，直接置于窗口背景上）
-            canvas.bottomAnchor.constraint(equalTo: controlBar.topAnchor, constant: -4),
+            // 视频画布一直延伸到窗口底部；底栏整条玻璃浮在视频之上（透出模糊画面）。
+            canvas.bottomAnchor.constraint(equalTo: content.bottomAnchor),
 
             controlBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             controlBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            controlBar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            controlBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+
+        // 鼠标移动/拖动时唤醒底栏（静止 2 秒自动隐藏，录制中不隐藏）。
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] event in
+            self?.controlBar.userActivity()
+            return event
+        }
+        controlBar.userActivity()
 
         canvas.widthAnchor.constraint(equalTo: canvas.heightAnchor, multiplier: 16.0 / 9.0).priority = .defaultLow
     }

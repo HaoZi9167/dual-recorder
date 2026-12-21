@@ -43,6 +43,9 @@ final class Engine: NSObject {
     // 最新帧缓存
     private let frameLock = NSLock()
     private var _cameraFrame: CVPixelBuffer?
+    // 画中画小窗出现/消失动画进度（0 消失 → 1 完全出现）。
+    private var pipAnim = 0.0
+    private var pipAnimTarget = 0.0
     private var _cameraInputID: String?
     private var _micInputID: String?
     private var renderTimer: Timer?
@@ -148,8 +151,8 @@ final class Engine: NSObject {
 
     func selectCamera(_ id: String?) {
         selectedCameraID = id ?? ""
+        pipAnimTarget = (id?.isEmpty ?? true) ? 0 : 1
         frameLock.lock()
-        _cameraFrame = nil
         _cameraInputID = nil
         frameLock.unlock()
         if let id, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
@@ -295,13 +298,19 @@ final class Engine: NSObject {
         frameLock.lock()
         let camera = _cameraFrame
         frameLock.unlock()
-        guard screen != nil || camera != nil else { return }
+        // 动画进度向目标收敛（约 0.25s）；进度归零后彻底停画小窗，
+        // 避免「不使用摄像头」后小窗停在最后一帧。
+        let delta = pipAnimTarget - pipAnim
+        pipAnim = abs(delta) < 0.01 ? pipAnimTarget : pipAnim + delta * 0.22
+        let visibleCamera = (camera != nil && pipAnim > 0.01) ? camera : nil
+        guard screen != nil || visibleCamera != nil else { return }
 
         let (w, h) = recordingCanvas ?? outputSize()
-        guard let out = compositor.composite(screen: screen, camera: camera,
+        guard let out = compositor.composite(screen: screen, camera: visibleCamera,
                                              layout: layout, corner: corner,
                                              outWidth: w, outHeight: h,
-                                             mirrorCamera: mirrorCamera) else { return }
+                                             mirrorCamera: mirrorCamera,
+                                             cameraScale: CGFloat(pipAnim)) else { return }
 
         CanvasView.shared?.enqueue(out.pixelBuffer)
 
@@ -507,4 +516,3 @@ extension Engine: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         }
     }
 }
-
