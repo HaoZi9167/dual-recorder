@@ -68,8 +68,10 @@ final class CanvasView: NSView {
 
     /// PiP 命中区域是合成器实际绘制的相机画面，只允许移动，不绘制额外的窗口轮廓。
     private func pipLayout(at time: CFTimeInterval? = nil) -> (rect: CGRect, minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat)? {
+        // 命中门控看「实际选中的相机」：sources.cameras 是可用设备列表，
+        // 机器自带摄像头时它恒非空，会导致「不使用摄像头」时隐形画中画仍可拖。
         guard let engine, engine.layout == .pip || engine.layout == .cameraFull,
-              !engine.sources.cameras.isEmpty else { return nil }
+              !engine.selectedCameraID.isEmpty else { return nil }
         let state = PiPPosition.current(at: time)
         // 拖拽几何按「视频输入源分辨率 letterbox 进视图后的区域」重映射：
         // 合成输出画布跟随源分辨率，预览用 resizeAspect 显示会产生黑边，
