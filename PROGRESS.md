@@ -190,3 +190,10 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 用户实测玻璃形变方案切换仍生硬。改为：两枚玻璃常驻不增删，
 同一条 spring(0.35/0.8) 驱动胶囊宽度 + 圆钮透明度/缩放（锚定圆心）；
 闲置态圆钮 allowsHitTesting(false)。删 GlassEffectContainer/glassEffectID/materialize。
+
+## 十八、命中优先终版（2026-12-22）
+
+用户报"停止点不了"：glassEffectID 形变 + .interactive() 组合下 Button 命中失效
+（录制态胶囊不可点/不可见）。回退为常驻视图布局（胶囊宽度 + 圆钮透明度/缩放
+同 spring 连续插值），两枚玻璃仍同处 GlassEffectContainer(spacing: 0)（同组），
+放弃 ID 形变交接保命中可靠。实测起录/暂停/恢复/停止全链路正常（含导出文件确认）。
