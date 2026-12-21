@@ -184,3 +184,9 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 2. 状态事务动画改 spring(response: 0.38, dampingFraction: 0.82)。
 3. 教训：screencapture 视频抽帧验证受底栏自动隐藏/窗口位移干扰，坐标换算易错；
    形变手感以实机为准。
+
+## 十七、过渡改常驻弹簧驱动（2026-12-22）
+
+用户实测玻璃形变方案切换仍生硬。改为：两枚玻璃常驻不增删，
+同一条 spring(0.35/0.8) 驱动胶囊宽度 + 圆钮透明度/缩放（锚定圆心）；
+闲置态圆钮 allowsHitTesting(false)。删 GlassEffectContainer/glassEffectID/materialize。
