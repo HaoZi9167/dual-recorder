@@ -28,26 +28,43 @@ struct RecordControl: View {
         // GlassEffectContainer：让圆钮与胶囊作为一组玻璃统一渲染/形变。
         // spacing 0：关闭邻近玻璃自动合并（否则 8pt 间隙会被桥接成 peanut），
         // 但保留 glassEffectID 的形变通道。
+        // 状态切换时视图真正增删（而非同视图改宽度）：glassEffectID 的形变
+        // 只发生在「旧带 ID 视图消失 + 新带 ID 视图出现」的同一事务里——
+        // 起录：闲置胶囊(带ID) 形变成 圆钮(带ID)，计时胶囊以材质过渡浮现；
+        // 停止：反向，圆钮形变融回闲置胶囊。
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .trailing) {
-                // 胶囊：右端固定；录制时向左缩短到圆钮右缘 + 8pt 空隙。
-                Button(action: { model.onTap?() }) {
-                    ZStack {
-                        Color.clear
-                        Text(model.elapsedText)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                if !model.isRecording {
+                    // 闲置胶囊：右端固定 150pt；持有形变 ID 作为形变端点。
+                    Button(action: { model.onTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Text(model.elapsedText)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 150, height: 44)
+                        .contentShape(Capsule())
                     }
-                    .frame(width: model.isRecording ? 98 : 150, height: 44)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
-                // 闲置（含混音进度）时持有形变 ID：停止录制瞬间圆钮形变融回胶囊。
-                .modifier(RecordKnobID(active: !model.isRecording, space: morphNS))
-
-                // 圆形暂停钮：系统玻璃默认底色，符号用胶囊同红。
-                if model.isRecording {
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
+                    .glassEffectID(Self.knobID, in: morphNS)
+                } else {
+                    // 计时胶囊：无 ID（形变端点让给圆钮），以玻璃材质过渡浮现/消隐。
+                    Button(action: { model.onTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Text(model.elapsedText)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 98, height: 44)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
+                    .glassEffectTransition(.materialize)
+                    // 圆形暂停钮：系统玻璃默认底色，符号用胶囊同红；持有形变 ID。
                     Button(action: { model.onPauseTap?() }) {
                         ZStack {
                             Color.clear
@@ -66,21 +83,9 @@ struct RecordControl: View {
                 }
             }
             .frame(width: 172, height: 44, alignment: .trailing)
-            .animation(.easeOut(duration: 0.18), value: model.isRecording)
+            // 状态切换用 spring：形变/材质过渡都有流畅的回弹曲线。
+            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.isRecording)
             .animation(.easeOut(duration: 0.18), value: model.isPaused)
-        }
-    }
-}
-
-/// 条件挂载 .glassEffectID：同一形变 ID 在圆钮与闲置胶囊之间交接。
-private struct RecordKnobID: ViewModifier {
-    let active: Bool
-    let space: Namespace.ID
-    func body(content: Content) -> some View {
-        if active {
-            content.glassEffectID(RecordControl.knobID, in: space)
-        } else {
-            content
         }
     }
 }

@@ -175,3 +175,12 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
    同时 Button 按压状态恢复，.interactive() 玻璃按压反馈随之恢复。
 2. 删除 RecordHostView 区域判定子类（不再需要）；ControlBar 回用 NSHostingView。
 3. 实测：闲置左缘起录、圆钮左缘暂停（计时冻结）、恢复、停止全链路正常。
+
+## 十六、起停形变动画重构（2026-12-22）
+
+1. 状态切换改为视图真增删：glassEffectID 形变只在「旧带 ID 视图消失 + 同 ID 新视图
+   出现」的同一事务发生。起录＝闲置胶囊(带ID)形变成圆钮(带ID)、计时胶囊以
+   .glassEffectTransition(.materialize) 浮现；停止＝反向融回。
+2. 状态事务动画改 spring(response: 0.38, dampingFraction: 0.82)。
+3. 教训：screencapture 视频抽帧验证受底栏自动隐藏/窗口位移干扰，坐标换算易错；
+   形变手感以实机为准。
