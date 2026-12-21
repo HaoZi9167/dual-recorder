@@ -66,6 +66,9 @@ final class Engine: NSObject {
     // 录制生命周期：临时中间文件 + 最终文件名、暂停/分段、录前自检与电平/缩略图
     private var writerStarted = false
     private var isPaused = false
+    /// 暂停累计时长（秒）：pts 统一扣除，暂停区间在成片中直接跳过（拼接而非留洞）。
+    private var pausedAccum: CFTimeInterval = 0
+    private var pauseStartT: CFTimeInterval = 0
     private var segmentIndex = 1
     private var segmentTimer: Timer?
     private var lastFrameT: CFTimeInterval = 0
@@ -418,7 +421,7 @@ final class Engine: NSObject {
         // 首帧到达后才 startWriting：避免产出无轨道的空文件。
         if isRecording && !isPaused {
             if !writerStarted, let r = recorder { r.start(); writerStarted = true }
-            let pts = CMTimeMakeWithSeconds(max(0, now - recordStartT), preferredTimescale: 600)
+            let pts = CMTimeMakeWithSeconds(max(0, now - recordStartT - pausedAccum), preferredTimescale: 600)
             recorder?.appendVideo(out.pixelBuffer, pts: pts)
         }
 
@@ -471,6 +474,8 @@ final class Engine: NSObject {
         _ = try makeRecorder(tempURL: Self.tempURL())
         outputURL = currentTempURL
         isRecording = true
+        pausedAccum = 0
+        pauseStartT = 0
         sources.isRecording = true
         armSegmentTimer()
         onRecordingStateChanged?(true)
@@ -482,6 +487,7 @@ final class Engine: NSObject {
         let r = try Recorder(outputURL: tempURL, width: w, height: h, fps: Int32(frameRate),
                              captureMic: micInput != nil, captureSystemAudio: captureSystemAudio,
                              captureMuxedAudio: isMuxedSource, codec: OutputSettingStore.codec)
+        r.pauseShift = pausedAccum
         recorder = r
         currentTempURL = tempURL
         return r
@@ -514,9 +520,12 @@ final class Engine: NSObject {
         isPaused.toggle()
         recorder?.isPaused = isPaused
         if isPaused {
+            pauseStartT = CACurrentMediaTime()
             segmentTimer?.invalidate()
             segmentTimer = nil
         } else {
+            pausedAccum += CACurrentMediaTime() - pauseStartT
+            recorder?.pauseShift = pausedAccum
             lastCompositeTime = 0
             armSegmentTimer()
         }

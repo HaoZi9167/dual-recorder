@@ -148,3 +148,14 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 2. 录制胶囊左侧新增液态玻璃圆形暂停按钮（`.glass` + `borderShape = .circle`、白色 bezel、
    pause.fill / play.fill 符号）：圆心 = 原胶囊左端圆角圆心（trailing-150pt）、半径 22pt = 胶囊圆角；
    停止胶囊宽度约束 150→128 右端固定。菜单「暂停录制」补 ⌘P 快捷键。
+
+## 十三、录制控件改 SwiftUI 液态玻璃（2026-12-22）
+
+1. ControlBar 的录制胶囊+暂停圆钮改为 SwiftUI（RecordControl.swift，NSHostingView 嵌入）：
+   胶囊与圆钮共用 .glassEffectID，停止录制瞬间圆钮形变融回胶囊；圆钮圆心恒为
+   闲置胶囊左端圆角圆心（trailing−150pt），录制态胶囊缩到 98pt 与圆钮留 8pt 间隙。
+2. 圆钮底=系统玻璃默认色（.regular.tint(Color.clear)，深色环境深/浅色环境浅），
+   符号=pause.fill / play.fill、胶囊同红；图标与玻璃圆盘同心（.glassEffect 须在
+   .padding 定位之前套用，否则圆盘会 inscribe 进含 padding 的大框导致符号与圆盘分离）。
+3. 邻近玻璃会被系统液态玻璃合并染红：圆钮显式 tint .clear 保持中性。
+4. 无相机源时 CanvasView.pipLayout 返回 nil，隐形画中画不再可拖。

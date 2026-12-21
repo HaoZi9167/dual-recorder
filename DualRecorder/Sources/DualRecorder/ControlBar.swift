@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 底部控制条：macOS 27 毛玻璃底板（NSVisualEffectView vibrancy 材质）+
 /// 系统原生 NSPopUpButton 选项框 + 液态玻璃录制胶囊（NSGlassEffectView）。
@@ -37,9 +38,8 @@ final class ControlBar: NSView {
     private var layoutPop: NSPopUpButton!
     private var outputPop: NSPopUpButton!
     private var fieldPops: [NSPopUpButton] = []
-    private var recordCapsule: NSButton!
-    private var capsuleWC: NSLayoutConstraint!
-    private var pauseBtn: NSButton!
+    private var recordHost: NSHostingView<RecordControl>!
+    private var recordModel: RecordControlModel!
     // 自建的五个菜单（setup 阶段 pop.menu 是弹窗按钮自带默认菜单，未初始化时
     // item(at:) 会抛 NSInternalInconsistencyException，同步只认这里登记的菜单）。
     private var popMenus: [NSMenu?] = [nil, nil, nil, nil, nil]
@@ -50,6 +50,8 @@ final class ControlBar: NSView {
     // 录制态
     private var recording = false
     private var paused = false
+    private var pausedOffset: TimeInterval = 0
+    private var pauseStart: Date?
     private var elapsedSeconds = 0
     private var mixText: String?
     private var timer: Timer?
@@ -126,58 +128,23 @@ final class ControlBar: NSView {
         layoutPop.leadingAnchor.constraint(equalTo: audioPop.trailingAnchor, constant: 8).isActive = true
         outputPop.leadingAnchor.constraint(equalTo: layoutPop.trailingAnchor, constant: 8).isActive = true
 
-        // 录制胶囊：完全原生 NSButton —— macOS 26 对标准控件自动施加玻璃质感，
-        // 按下的膨胀/高光与 mouseUp 触发全部来自原生跟踪，不再自绘容器。
-        let capsule = NSButton(title: "●  录制", target: self, action: #selector(recordButtonClicked))
-        if #available(macOS 26.0, *) {
-            // 原生液态玻璃胶囊按钮：玻璃 bezel + capsule 轮廓（macOS 26 新增素材）。
-            capsule.bezelStyle = .glass
-            capsule.borderShape = .capsule
-        } else {
-            capsule.bezelStyle = .rounded
-        }
-        capsule.isBordered = true
-        capsule.bezelColor = NSColor(red: 0.93, green: 0.28, blue: 0.23, alpha: 1)
-        capsule.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(capsule)
-        recordCapsule = capsule
-        capsuleWC = capsule.widthAnchor.constraint(equalToConstant: 150)
+        // 录制控件改 SwiftUI：真 .glassEffectID 形变（停止时圆钮融回胶囊）。
+        let model = RecordControlModel()
+        model.onTap = { [weak self] in self?.recordButtonClicked() }
+        model.onPauseTap = { [weak self] in self?.engine?.togglePause() }
+        let host = NSHostingView(rootView: RecordControl(model: model))
+        host.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host)
+        recordHost = host
+        recordModel = model
         NSLayoutConstraint.activate([
-            capsuleWC,
-            capsule.heightAnchor.constraint(equalToConstant: 44),
-            capsule.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
-            capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
-        ])
-        syncRecordTitle()
-
-        // 录制态圆形暂停按钮：液态玻璃圆形，圆心 = 原胶囊左端圆角圆心（trailing-150），
-        // 半径 = 胶囊圆角半径 22；停止胶囊右端固定、向左缩短 22。
-        let pause = NSButton()
-        if #available(macOS 26.0, *) {
-            pause.bezelStyle = .glass
-            pause.borderShape = .circle
-        } else {
-            pause.bezelStyle = .rounded
-        }
-        pause.bezelColor = .white
-        pause.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "暂停")
-        pause.imagePosition = .imageOnly
-        pause.contentTintColor = .black
-        pause.target = self
-        pause.action = #selector(pauseButtonClicked)
-        pause.translatesAutoresizingMaskIntoConstraints = false
-        pause.alphaValue = 0
-        pause.isEnabled = false
-        addSubview(pause)
-        pauseBtn = pause
-        NSLayoutConstraint.activate([
-            pause.widthAnchor.constraint(equalToConstant: 44),
-            pause.heightAnchor.constraint(equalToConstant: 44),
-            pause.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
-            pause.centerXAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -150),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
+            host.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+            host.widthAnchor.constraint(equalToConstant: 172),
+            host.heightAnchor.constraint(equalToConstant: 44),
         ])
 
-        outputPop.trailingAnchor.constraint(lessThanOrEqualTo: recordCapsule.leadingAnchor, constant: -8).isActive = true
+        outputPop.trailingAnchor.constraint(lessThanOrEqualTo: recordHost.leadingAnchor, constant: -8).isActive = true
 
         // 列标题：每条用约束对齐到对应选框（leading 对齐、底边贴选框顶），不手算坐标。
         for (i, p) in fieldPops.enumerated() {
@@ -227,10 +194,7 @@ final class ControlBar: NSView {
         } else {
             label = "●  录制"
         }
-        recordCapsule.attributedTitle = NSAttributedString(string: label, attributes: [
-            .foregroundColor: NSColor.white,
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
-        ])
+        recordModel.elapsedText = label
     }
 
     // MARK: - 菜单构建
@@ -638,17 +602,11 @@ final class ControlBar: NSView {
         if !isRecording {
             elapsedSeconds = 0
             paused = false
+            pausedOffset = 0
+            pauseStart = nil
         }
-        NSAnimationContext.runAnimationGroup { [weak self] ctx in
-            ctx.duration = 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            self?.capsuleWC.animator().constant = isRecording ? 128 : 150
-            self?.pauseBtn.alphaValue = isRecording ? 1 : 0
-        }
-        pauseBtn.isEnabled = isRecording
-        if !isRecording {
-            pauseBtn.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "暂停")
-        }
+        recordModel.isRecording = isRecording
+        recordModel.isPaused = false
         rebuildMenus()
         syncRecordTitle()
         if isRecording {
@@ -656,7 +614,8 @@ final class ControlBar: NSView {
             let start = recordStart
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 guard let self else { return }
-                self.elapsedSeconds = Int(Date().timeIntervalSince(start))
+                let now = self.paused ? (self.pauseStart ?? Date()) : Date()
+                self.elapsedSeconds = Int(now.timeIntervalSince(start) - self.pausedOffset)
                 self.syncRecordTitle()
             }
         }
@@ -773,12 +732,13 @@ final class ControlBar: NSView {
 
     func setPaused(_ isPaused: Bool) {
         paused = isPaused
-        pauseBtn.image = NSImage(systemSymbolName: isPaused ? "play.fill" : "pause.fill",
-                                 accessibilityDescription: nil)
-    }
-
-    @objc private func pauseButtonClicked() {
-        engine?.togglePause()
+        if isPaused {
+            pauseStart = Date()
+        } else if let p = pauseStart {
+            pausedOffset += Date().timeIntervalSince(p)
+            pauseStart = nil
+        }
+        recordModel.isPaused = isPaused
     }
 
     func setMicLevel(_ v: Float) {

@@ -146,6 +146,8 @@ final class Recorder {
 
     /// 真暂停：暂停期间音频帧不写入（视频由渲染循环上游门控）。
     var isPaused = false
+    /// 暂停累计（秒）：音频 pts 同步扣除，与视频拼接语义一致。
+    var pauseShift: Double = 0
 
     func appendMuxedAudio(_ sampleBuffer: CMSampleBuffer) {
         enqueueAudio(sampleBuffer, to: \.muxedAudioInput)
@@ -160,7 +162,10 @@ final class Recorder {
             if self.audioStart == .invalid {
                 self.audioStart = pts
             }
-            let shifted = CMTimeSubtract(pts, self.audioStart)
+            var shifted = CMTimeSubtract(pts, self.audioStart)
+            if self.pauseShift > 0 {
+                shifted = CMTimeSubtract(shifted, CMTime(value: Int64(self.pauseShift * 1_000_000), timescale: 1_000_000))
+            }
             var timing = CMSampleTimingInfo(
                 duration: CMSampleBufferGetDuration(sampleBuffer),
                 presentationTimeStamp: shifted,
