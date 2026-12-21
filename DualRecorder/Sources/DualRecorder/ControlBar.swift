@@ -612,12 +612,15 @@ final class ControlBar: NSView {
         if isRecording {
             recordStart = Date()
             let start = recordStart
-            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            // .common 模式：拖窗/菜单跟踪期间计时不停跳。
+            let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 let now = self.paused ? (self.pauseStart ?? Date()) : Date()
                 self.elapsedSeconds = Int(now.timeIntervalSince(start) - self.pausedOffset)
                 self.syncRecordTitle()
             }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
         }
     }
 
@@ -778,6 +781,9 @@ final class CaptionLabel: NSView {
 /// 自绘深色气泡：弱提醒文字，深色圆角底 + 白字。
 @MainActor
 final class ToastView: NSView {
+    // 纯展示气泡：不吃事件，避免将来移入底栏时吞点击。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     var text: String = "" {
         didSet {
             invalidateIntrinsicContentSize()
@@ -801,71 +807,5 @@ final class ToastView: NSView {
         let ns = text as NSString
         let size = ns.size(withAttributes: attrs)
         ns.draw(in: NSRect(x: 10, y: bounds.midY - size.height / 2, width: bounds.width - 20, height: size.height), withAttributes: attrs)
-    }
-}
-
-/// 录制胶囊容器：承载液态玻璃胶囊与自绘标题，整体可点击。
-@MainActor
-final class RecordCapsuleView: NSView {
-    var onClick: (() -> Void)?
-
-    private var pressing = false
-
-    // 玻璃与标题是纯展示子视图：命中全部收归容器本身，否则子视图会吃掉点击。
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        bounds.contains(convert(point, from: superview)) ? self : nil
-    }
-
-    // 原生玻璃按钮手感：按下时膨胀（轻微放大）做按压反馈，
-    // 松开回弹后才触发动作——原生控件也是 mouseUp 触发，不是 mouseDown。
-    /// 按压反馈回调（true=按下，false=松开），由 ControlBar 接线做膨胀与高光。
-    var pressAnimator: ((Bool) -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        pressing = true
-        pressAnimator?(true)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard pressing else { return }
-        pressing = false
-        pressAnimator?(false)
-        // 在容器内松开才算一次点击（拖出去松开取消）。
-        if bounds.contains(convert(event.locationInWindow, from: nil)) {
-            onClick?()
-        }
-    }
-}
-
-/// 胶囊自绘标题（居中）：玻璃 contentView 内不放原生控件，文字走自绘。
-@MainActor
-final class CapsuleTitleView: NSView {
-    init() {
-        super.init(frame: .zero)
-    }
-
-    var text: String = "" {
-        didSet { needsDisplay = true }
-    }
-    var textColor: NSColor = .labelColor {
-        didSet { needsDisplay = true }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
-            .foregroundColor: textColor,
-            .paragraphStyle: style,
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        (text as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2,
-                                            y: (bounds.height - size.height) / 2),
-                                withAttributes: attrs)
     }
 }

@@ -197,3 +197,15 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 （录制态胶囊不可点/不可见）。回退为常驻视图布局（胶囊宽度 + 圆钮透明度/缩放
 同 spring 连续插值），两枚玻璃仍同处 GlassEffectContainer(spacing: 0)（同组），
 放弃 ID 形变交接保命中可靠。实测起录/暂停/恢复/停止全链路正常（含导出文件确认）。
+
+## 十九、视觉/命中分层修复形变命中（2026-12-22，外部排查结论）
+
+豆包结论：① glassEffectID 形变会把被销毁视图 snapshot 成不接收事件的残影层，
+压在新生视图上方吃点击；② 圆钮 padding 的透明占位框（22→172）在 GlassEffectContainer
++ glassEffect 下被合进玻璃层、命中按整框算，盖住停止胶囊。
+修法：视觉层（GlassEffectContainer + 纯玻璃 + ID 形变）整层 allowsHitTesting(false)；
+命中层固定几何 Color.clear + contentShape + onTapGesture 置顶（圆钮手势在 padding 前）；
+rec 直读模型不再双份真相；.animation(value:) 注入形变事务。
+实测：起录/暂停/暂停态停止/回闲置全链路通过，圆钮与胶囊均正常渲染。
+顺手清理：删死代码 RecordCapsuleView/CapsuleTitleView；ToastView 补 hitTest nil；
+录制计时 timer 改 RunLoop .common 模式（拖窗/菜单跟踪期间不停跳）。
