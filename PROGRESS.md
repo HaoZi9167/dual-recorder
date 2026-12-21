@@ -129,3 +129,12 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
    触发全由系统跟踪提供；标题走 attributedTitle 自绘白字，bezelColor 恒红。
 3. 现象备忘：窗口非活动（失焦）时 macOS 会把玻璃 bezel 的 tint 去饱和变灰，回前台恢复红——
    原生语义，不是 bug；录制源选含本窗口的屏幕时画布出现无限镜像递归，属正常反馈。
+
+## 十一、2.0 发布（2026-12-22）
+
+1. 光标修复：`mouseMoved` 用 `.set()` 换的手套不会自动恢复，离开小窗命中区
+   显式 `NSCursor.arrow.set()` 换回箭头。
+2. 自签验证：`codesign -dvv` Authority=DualRecorder Dev CodeSigning、
+   TeamIdentifier=not set；spctl accepted（override=security disabled）。
+3. 已发布 GitHub Release `v2.0.0`（含更新说明与 `DualRecorder-2.0.0.zip` 资产），
+   提交 `dd848f4`。
