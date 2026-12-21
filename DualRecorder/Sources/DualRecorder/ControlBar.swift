@@ -306,7 +306,10 @@ final class ControlBar: NSView {
 
     /// 为分段选单创建独立动作：菜单标题不触发，真实项目直接执行自己的动作。
     private func addChoice(in menu: NSMenu, title: String, object: Any, action: Selector, marked: Bool = false) {
-        let it = NSMenuItem(title: marked ? "✓ \(title)" : title, action: action, keyEquivalent: "")
+        // 选中标记用原生 state（勾选列），不再往标题里塞 "✓ "：
+        // 否则玻璃菜单里标题前缀和勾选列各画一个勾，出现双勾。
+        let it = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        it.state = marked ? .on : .off
         it.target = self
         it.representedObject = object
         menu.addItem(it)
@@ -430,7 +433,7 @@ final class ControlBar: NSView {
         engine.selectMic(id.isEmpty ? nil : id)
         currentMicSelection = id.isEmpty ? nil : id
         engine.startCaptureSessionIfNeeded()
-        let selected = sender.title.replacingOccurrences(of: "✓ ", with: "")
+        let selected = sender.title
         currentAudioTitle = id.isEmpty ? "不使用麦克风" : selected
         rebuildAudioMenu()
         needsDisplay = true

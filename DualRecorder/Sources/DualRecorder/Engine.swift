@@ -487,7 +487,6 @@ final class Engine: NSObject {
         let r = try Recorder(outputURL: tempURL, width: w, height: h, fps: Int32(frameRate),
                              captureMic: micInput != nil, captureSystemAudio: captureSystemAudio,
                              captureMuxedAudio: isMuxedSource, codec: OutputSettingStore.codec)
-        r.pauseShift = pausedAccum
         recorder = r
         currentTempURL = tempURL
         return r
@@ -525,7 +524,6 @@ final class Engine: NSObject {
             segmentTimer = nil
         } else {
             pausedAccum += CACurrentMediaTime() - pauseStartT
-            recorder?.pauseShift = pausedAccum
             lastCompositeTime = 0
             armSegmentTimer()
         }
@@ -562,6 +560,11 @@ final class Engine: NSObject {
         let next = final.deletingLastPathComponent()
             .appendingPathComponent("\(stem)-\(segmentIndex).\(final.pathExtension)")
         finalOutputURL = next
+        // 新分段重置时间轴：视频 pts 与音频都从 0 起。
+        // 不重置则第 2 段视频 pts 带着全录程的 ~1800s，与音频错开一整段。
+        recordStartT = CACurrentMediaTime()
+        pausedAccum = 0
+        lastCompositeTime = 0
         do {
             _ = try makeRecorder(tempURL: Self.tempURL())
             outputURL = currentTempURL

@@ -39,8 +39,10 @@ enum AudioMixdown {
         let out: AVAssetReaderTrackOutput
         let gain: Float
         var done = false
-        /// 跨窗口剩余的交错采样（避免 inout 别名）。
-        var carry: [Float] = []
+        /// 尚未落到输出缓冲的交错采样。
+        var pending: [Float] = []
+        /// pending 首采样对应的输出时间（秒，相对全轨共同原点）。
+        var pendingStart: Double = 0
     }
 
     private static func doMix(source: URL, destination: URL,
@@ -65,6 +67,7 @@ enum AudioMixdown {
             let reader: AVAssetReader
             do { reader = try AVAssetReader(asset: asset) } catch { return error }
             var chans: [Channel] = []
+            var origins: [Double] = []
             for t in audioTracks {
                 let o = AVAssetReaderTrackOutput(track: t, outputSettings: [
                     AVFormatIDKey: kAudioFormatLinearPCM,
@@ -74,16 +77,20 @@ enum AudioMixdown {
                     AVSampleRateKey: Int(targetRate),
                     AVNumberOfChannelsKey: 2,
                 ])
-                guard reader.canAdd(o) else { continue }
-                reader.add(o)
-                var gain: Float = 0.4
-                if let fmt = t.formatDescriptions.first as! CMFormatDescription?,
-                   let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt) {
-                    gain = asbd.pointee.mChannelsPerFrame == 1 ? 1.0 : 0.4
-                }
-                chans.append(Channel(out: o, gain: gain))
+            guard reader.canAdd(o) else { continue }
+            reader.add(o)
+            var gain: Float = 0.4
+            // 音频轨的 formatDescriptions 必为 CMFormatDescription；
+            // 条件 downcast 到 CF 类型编译器判定恒成功，保持原强制转换。
+            if let fmt = t.formatDescriptions.first as! CMFormatDescription?,
+               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt) {
+                gain = asbd.pointee.mChannelsPerFrame == 1 ? 1.0 : 0.4
+            }
+            chans.append(Channel(out: o, gain: gain))
+            origins.append(max(0, CMTimeGetSeconds(t.timeRange.start)))
             }
             guard !chans.isEmpty else { return MixError.cannotRead("没有可用的音频轨") }
+            let origin = origins.min() ?? 0
 
             let writer: AVAssetWriter
             do { writer = try AVAssetWriter(url: tmpAudio, fileType: .mp4) } catch { return error }
@@ -108,39 +115,54 @@ enum AudioMixdown {
             var allDone = false
             while !allDone {
                 var mix = [Float](repeating: 0, count: winFrames * 2)
-                var winMax: Float = 0
+                let winStartFrame = Int(round(cursor * targetRate))
+                let winEndFrame = winStartFrame + winFrames
                 for i in chans.indices {
                     guard !chans[i].done else { continue }
-                    var frames = chans[i].carry
-                    while frames.count < winFrames * 2 {
-                        guard let sb = chans[i].out.copyNextSampleBuffer() else { chans[i].done = true; break }
-                        guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
-                        let len = CMBlockBufferGetDataLength(block)
-                        guard len > 0, len % MemoryLayout<Float>.size == 0 else { continue }
-                        var bytes = [UInt8](repeating: 0, count: len)
-                        let ok = bytes.withUnsafeMutableBufferPointer { ptr -> Bool in
-                            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len,
-                                                       destination: ptr.baseAddress!) == noErr
+                    while true {
+                        if chans[i].pending.isEmpty {
+                            // 取下一块非空采样，按其 pts 定输出起点。
+                            var got = false
+                            while !got {
+                                guard let sb = chans[i].out.copyNextSampleBuffer() else {
+                                    chans[i].done = true; break
+                                }
+                                guard let block = CMSampleBufferGetDataBuffer(sb) else { continue }
+                                let len = CMBlockBufferGetDataLength(block)
+                                guard len > 0, len % MemoryLayout<Float>.size == 0 else { continue }
+                                var bytes = [UInt8](repeating: 0, count: len)
+                                let ok = bytes.withUnsafeMutableBufferPointer { ptr -> Bool in
+                                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len,
+                                                               destination: ptr.baseAddress!) == noErr
+                                }
+                                guard ok else { continue }
+                                let floats = bytes.withUnsafeBufferPointer { buf in
+                                    UnsafeBufferPointer<Float>(
+                                        start: UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: Float.self),
+                                        count: len / MemoryLayout<Float>.size)
+                                }
+                                guard floats.count >= 2 else { continue }
+                                let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+                                guard pts.isFinite, pts >= origin else { continue }
+                                chans[i].pending = Array(floats)
+                                chans[i].pendingStart = pts - origin
+                                got = true
+                            }
+                            if chans[i].done { break }
                         }
-                        guard ok else { continue }
-                        let floats = bytes.withUnsafeBufferPointer { buf in
-                            UnsafeBufferPointer<Float>(
-                                start: UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: Float.self),
-                                count: len / MemoryLayout<Float>.size)
-                        }
-                        frames.append(contentsOf: floats)
-                    }
-                    chans[i].carry = []
-                    let avail = min(winFrames * 2, frames.count)
-                    if avail > 0 {
-                        for k in 0..<avail { mix[k] += frames[k] * chans[i].gain }
-                        for k in 0..<avail { winMax = max(winMax, abs(mix[k])) }
-                    }
-                    if frames.count > winFrames * 2 {
-                        chans[i].carry = Array(frames[(winFrames * 2)...])
+                        let startFrame = Int(round(chans[i].pendingStart * targetRate))
+                        if startFrame >= winEndFrame { break }
+                        let availFrames = min(chans[i].pending.count / 2, winEndFrame - startFrame)
+                        let dst = (startFrame - winStartFrame) * 2
+                        let gain = chans[i].gain
+                        for k in 0..<(availFrames * 2) { mix[dst + k] += chans[i].pending[k] * gain }
+                        chans[i].pending.removeFirst(availFrames * 2)
+                        chans[i].pendingStart += Double(availFrames) / targetRate
                     }
                 }
-                if chans.allSatisfy(\.done) { allDone = true }
+                allDone = chans.allSatisfy { $0.done && $0.pending.isEmpty }
+                var winMax: Float = 0
+                for v in mix { winMax = max(winMax, abs(v)) }
                 if winMax > 0.99 {
                     let k = 0.99 / winMax
                     for i in 0..<mix.count { mix[i] *= k }
@@ -180,7 +202,11 @@ enum AudioMixdown {
                 guard let at = mixedAsset.tracks(withMediaType: .audio).first else {
                     return MixError.cannotRead("混音轨缺失")
                 }
-                try aComp.insertTimeRange(range, of: at, at: .zero)
+                // 混音轨可能比视频短（暂停/丢样本）：按两者较小值插入，
+                // 否则 insertTimeRange 抛错走 fallback 丢音频。
+                let audioRange = CMTimeRangeMake(start: .zero,
+                                                 duration: CMTimeMinimum(asset.duration, at.timeRange.duration))
+                try aComp.insertTimeRange(audioRange, of: at, at: .zero)
             } catch { return MixError.cannotRead("合成音频轨失败：\(error.localizedDescription)") }
         }
         guard comp.tracks(withMediaType: .video).first != nil ||

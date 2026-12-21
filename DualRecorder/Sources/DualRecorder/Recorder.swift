@@ -11,7 +11,6 @@ final class Recorder {
     private var muxedAudioInput: AVAssetWriterInput?
     private let queue = DispatchQueue(label: "dualrecorder.writer")
     private let fps: Int32
-    private var audioStart: CMTime = .invalid
     private var started = false
     private(set) var isFinished = false
 
@@ -134,49 +133,44 @@ final class Recorder {
         return sb
     }
 
-    // MARK: - 音频（时间戳平移到会话起点）
+    // MARK: - 音频（pts = 已写入帧数 / 采样率）
 
     func appendMicAudio(_ sampleBuffer: CMSampleBuffer) {
-        enqueueAudio(sampleBuffer, to: \.micInput)
+        enqueueAudio(sampleBuffer, tag: 0, to: \.micInput)
     }
 
     func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
-        enqueueAudio(sampleBuffer, to: \.sysInput)
+        enqueueAudio(sampleBuffer, tag: 1, to: \.sysInput)
     }
 
     /// 真暂停：暂停期间音频帧不写入（视频由渲染循环上游门控）。
     var isPaused = false
-    /// 暂停累计（秒）：音频 pts 同步扣除，与视频拼接语义一致。
-    var pauseShift: Double = 0
 
     func appendMuxedAudio(_ sampleBuffer: CMSampleBuffer) {
-        enqueueAudio(sampleBuffer, to: \.muxedAudioInput)
+        enqueueAudio(sampleBuffer, tag: 2, to: \.muxedAudioInput)
     }
 
-    private func enqueueAudio(_ sampleBuffer: CMSampleBuffer, to keyPath: KeyPath<Recorder, AVAssetWriterInput?>) {
+    /// 每条音轨已写入帧数：pts 只由"写了多少帧"决定，与挂钟、暂停补偿、
+    /// 分段彻底解耦——暂停/分段不会再产生负 pts 被 writer 整段丢弃。
+    private var writtenAudioFrames: [Int: Int64] = [:]
+
+    private func enqueueAudio(_ sampleBuffer: CMSampleBuffer, tag: Int, to keyPath: KeyPath<Recorder, AVAssetWriterInput?>) {
         guard !isPaused else { return }
         queue.async { [weak self] in
             guard let self, self.started, !self.isFinished,
                   let input = self[keyPath: keyPath], input.isReadyForMoreMediaData else { return }
-            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-            if self.audioStart == .invalid {
-                self.audioStart = pts
-            }
-            var shifted = CMTimeSubtract(pts, self.audioStart)
-            if self.pauseShift > 0 {
-                shifted = CMTimeSubtract(shifted, CMTime(value: Int64(self.pauseShift * 1_000_000), timescale: 1_000_000))
-            }
+            let frames = self.writtenAudioFrames[tag] ?? 0
             var timing = CMSampleTimingInfo(
                 duration: CMSampleBufferGetDuration(sampleBuffer),
-                presentationTimeStamp: shifted,
+                presentationTimeStamp: CMTime(value: frames, timescale: 48000),
                 decodeTimeStamp: .invalid)
             var newSB: CMSampleBuffer?
-            let st = CMSampleBufferCreateCopyWithNewTiming(
+            guard CMSampleBufferCreateCopyWithNewTiming(
                 allocator: kCFAllocatorDefault, sampleBuffer: sampleBuffer,
                 sampleTimingEntryCount: 1, sampleTimingArray: &timing,
-                sampleBufferOut: &newSB)
-            if st == noErr, let newSB {
-                input.append(newSB)
+                sampleBufferOut: &newSB) == noErr, let newSB else { return }
+            if input.append(newSB) {
+                self.writtenAudioFrames[tag] = frames + Int64(CMSampleBufferGetNumSamples(newSB))
             }
         }
     }
