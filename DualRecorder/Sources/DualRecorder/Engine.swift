@@ -50,7 +50,6 @@ final class Engine: NSObject {
     // 否则动画期间小窗里是上一会话的冻结旧帧（用户可见内容不实时）。
     private var cameraGatePending = false
     private var cameraGateOpenAt = 0.0
-    private var cameraGateStarted = 0.0
     // 切换摄像头：先播旧小窗缩隐动画，收敛到位后再换源并播出现动画。
     private var pendingCameraSwitch: String?
     private var _cameraInputID: String?
@@ -221,7 +220,6 @@ final class Engine: NSObject {
         frameLock.lock()
         cameraGatePending = true
         cameraGateOpenAt = CACurrentMediaTime() + 0.4
-        cameraGateStarted = CACurrentMediaTime()
         frameLock.unlock()
     }
 
@@ -385,11 +383,11 @@ final class Engine: NSObject {
             pendingCameraSwitch = nil
             cameraGatePending = true
             cameraGateOpenAt = CACurrentMediaTime() + 0.4
-            cameraGateStarted = CACurrentMediaTime()
             pipAnimTarget = 1
             swapTo = pending
-        } else if cameraGatePending, CACurrentMediaTime() - cameraGateStarted > 1.2 {
-            // 闸门兜底：新相机迟迟不出帧（权限/占用）也放行，避免小窗永不出现。
+        } else if cameraGatePending, pipAnimTarget <= 0.5 {
+            // 闸门等首帧期间小窗目标已关（如切到「不使用摄像头」）：清闸门，避免无帧可等。
+            // 不做超时兜底：网络摄像头出帧再慢也等新帧到达才放小窗，宁可晚不可假。
             cameraGatePending = false
         }
         let gateBlocks = cameraGatePending
