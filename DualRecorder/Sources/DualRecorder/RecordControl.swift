@@ -40,23 +40,24 @@ struct RecordControl: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.tint(Self.capsuleRed.opacity(0.85)).interactive(), in: .capsule)
 
-                // 圆形暂停钮：系统玻璃默认底色，符号用胶囊同红；常驻但闲置态隐去。
-                Button(action: { model.onPauseTap?() }) {
-                    ZStack {
-                        Color.clear
-                        Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Self.capsuleRed)
+                // 圆形暂停钮：系统玻璃默认底色，符号用胶囊同红。
+                // 非录制态直接不渲染（失焦时 opacity 0 的玻璃层仍会露出符号，故用条件渲染彻底移除）。
+                if model.isRecording {
+                    Button(action: { model.onPauseTap?() }) {
+                        ZStack {
+                            Color.clear
+                            Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Self.capsuleRed)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                     }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+                    .buttonStyle(.plain)
+                    // 玻璃先包住 44×44（圆盘与符号同心），再用 padding 定位。
+                    .glassEffect(.regular.tint(Color.clear).interactive(), in: .circle)
+                    .padding(.trailing, 106)
                 }
-                .buttonStyle(.plain)
-                // 玻璃先包住 44×44（圆盘与符号同心），再用 padding 定位。
-                .glassEffect(.regular.tint(Color.clear).interactive(), in: .circle)
-                .padding(.trailing, 106)
-                .opacity(model.isRecording ? 1 : 0)
-                .allowsHitTesting(model.isRecording)
             }
             .frame(width: 172, height: 44, alignment: .trailing)
         }

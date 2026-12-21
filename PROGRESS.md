@@ -225,3 +225,10 @@ glassEffectID 形变路线最终结论：NSHostingView 宿主下形变事务会�
 用户定稿：状态切换瞬时完成，删除 spring/opacity/scale 全部过渡插值；
 按压反馈仅靠 .interactive()。常驻双视图 + GlassEffectContainer(spacing: 0) 不变。
 实测起录/停止瞬时切换、渲染与命中正常。
+
+## 二十一、定稿二：无过渡动画 + 闲置态条件渲染圆钮（2026-12-22）
+
+用户定稿：状态切换瞬时完成，删除 spring/opacity/scale 全部过渡插值，
+按压反馈仅靠 .interactive()。另修失焦暴露：窗口失焦时 opacity 0 的玻璃层
+仍会露出圆钮符号，改为非录制态 if 条件渲染彻底移除圆钮视图。
+实测：失焦闲置红 0、录制态圆钮+胶囊正常、失焦录制态胶囊灰显符号保留。
