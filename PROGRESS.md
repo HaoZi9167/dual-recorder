@@ -116,3 +116,16 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
 9. 新踩坑：**约束不能在 addSubview 之前激活**（recordBtn 先约束后 addSubview 会卡死主线程，
    表现为「程序不显示窗口、主线程空闲、无崩溃」）；NSLog 在此环境 stderr 不可靠，打点用
    FileHandle.standardError.write；cua 坐标点击/drag 前必须刚截过图（SCREENSHOT_REQUIRED）。
+
+## 十、画中画小窗 G2 圆角与原生录制胶囊（2026-12-22）
+
+1. **小窗圆角改 G2 超椭圆 + 外发光阴影**（Compositor.swift）：`rounded()` 用超椭圆指数 n=4.5、
+   每角 24 段采样画遮罩（半径 = min(w,h)*0.14），阴影 = 方形剪影扩 pad=blurR*3 后
+   CIGaussianBlur（blurR = min*0.16）+ CIColorMatrix 调 alpha 0.28；遮罩/阴影按尺寸缓存，
+   **缓存命中必须补 origin 平移**（曾因此阴影钉在首次位置）。预览与录像共用同一路径。
+2. **录制胶囊演进**：自绘容器（hitTest 收点击 + mouseUp 触发）→ 按压反馈用 layer transform
+   无效（NSGlassEffectView 是系统托管层，不跟父层变换）→ 最终改为**完全原生 NSButton**：
+   `bezelStyle = .glass` + `borderShape = .capsule`（均 macOS 26 新增），按压膨胀/高光/mouseUp
+   触发全由系统跟踪提供；标题走 attributedTitle 自绘白字，bezelColor 恒红。
+3. 现象备忘：窗口非活动（失焦）时 macOS 会把玻璃 bezel 的 tint 去饱和变灰，回前台恢复红——
+   原生语义，不是 bug；录制源选含本窗口的屏幕时画布出现无限镜像递归，属正常反馈。

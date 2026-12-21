@@ -1,12 +1,12 @@
 import AppKit
 
-/// 底部控制条：整条液态玻璃底板（NSGlassEffectView 作背景兄弟节点铺满底栏），
-/// 视频画布延伸到底栏之下直至窗口底部，玻璃透出模糊视频。
+/// 底部控制条：macOS 27 毛玻璃底板（NSVisualEffectView vibrancy 材质）+
+/// 系统原生 NSPopUpButton 选项框 + 液态玻璃录制胶囊（NSGlassEffectView）。
 ///
 /// 渲染实测（macOS 27 本窗口）：
-/// - 无 layer 的原生控件像素完全不画；layer + 非白底才画内容（录制红胶囊实证）；
-/// - NSGlassEffectView 的 contentView 内放原生控件会卡死主线程 → 玻璃只作背景；
-/// - NSPopUpButton 在本窗口连内容带箭头都不画 → 字段改用原生 NSButton（点击弹原生 NSMenu）；
+/// - NSGlassEffectView 的 contentView 内放原生控件会卡死主线程 → 玻璃只作胶囊背景，
+///   胶囊标题用自绘文字；
+/// - NSPopUpButton 作毛玻璃底板的兄弟节点（不放进任何容器 contentView）原生渲染正常；
 /// - 约束不能在 addSubview 之前激活（会卡死主线程）。
 /// 列标题（输入源/摄像头/…）自绘小字置于选框上方（draw(at:) 点式绘制可靠）。
 /// 鼠标静止 2 秒自动隐藏底栏（录制中不隐藏）；暂停按钮已按需求移除。
@@ -31,13 +31,19 @@ final class ControlBar: NSView {
     private var outputMenu: NSMenu?
 
     // 原生控件引用
-    private var screenBtn: NSButton!
-    private var cameraBtn: NSButton!
-    private var audioBtn: NSButton!
-    private var layoutBtn: NSButton!
-    private var outputBtn: NSButton!
-    private var fieldBtns: [NSButton] = []
-    private var recordBtn: NSButton!
+    private var screenPop: NSPopUpButton!
+    private var cameraPop: NSPopUpButton!
+    private var audioPop: NSPopUpButton!
+    private var layoutPop: NSPopUpButton!
+    private var outputPop: NSPopUpButton!
+    private var fieldPops: [NSPopUpButton] = []
+    private var recordCapsule: NSButton!
+    // 自建的五个菜单（setup 阶段 pop.menu 是弹窗按钮自带默认菜单，未初始化时
+    // item(at:) 会抛 NSInternalInconsistencyException，同步只认这里登记的菜单）。
+    private var popMenus: [NSMenu?] = [nil, nil, nil, nil, nil]
+    // 隐藏占位项标记：标题不在菜单里时插一条 isHidden 项仅供选框显示标题，
+    // 下拉列表不显示它（否则菜单首行会出现重复的当前选中项）。
+    private static let placeholderTag = -999
 
     // 录制态
     private var recording = false
@@ -70,71 +76,87 @@ final class ControlBar: NSView {
 
     /// 整条玻璃底板 + 原生控件组装。
     private func buildNativeUI() {
-        let glass = Glass.wrapper(around: NSView(), cornerRadius: 0)
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glass)
+        // 底板：毛玻璃（NSVisualEffectView vibrancy）——液态玻璃透明度太高、
+        // 桌面内容透过来可读性差，实测后改回毛玻璃。原生控件作兄弟节点覆盖其上。
+        let vev = NSVisualEffectView()
+        vev.material = .popover
+        vev.blendingMode = .withinWindow
+        vev.state = .active
+        let frost: NSView = vev
+        frost.wantsLayer = true
+        frost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(frost)
         NSLayoutConstraint.activate([
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            frost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            frost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            frost.topAnchor.constraint(equalTo: topAnchor),
+            frost.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        func makeField(_ tag: Int, _ maxWidth: CGFloat) -> NSButton {
-            let b = NSButton(frame: .zero)
-            b.isBordered = false
-            b.wantsLayer = true
-            b.layer?.backgroundColor = NSColor(white: 0.97, alpha: 0.9).cgColor
-            b.layer?.cornerRadius = 7
-            b.tag = tag
-            b.target = self
-            b.action = #selector(fieldClicked(_:))
-            b.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(b)
-            b.heightAnchor.constraint(equalToConstant: 26).isActive = true
-            b.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth).isActive = true
-            return b
+        func makeField(_ tag: Int, _ minW: CGFloat, _ maxW: CGFloat,
+                       hugging: NSLayoutConstraint.Priority = .defaultHigh) -> NSPopUpButton {
+            let p = NSPopUpButton(frame: .zero, pullsDown: false)
+            p.font = .systemFont(ofSize: 12)
+            p.controlSize = .small
+            p.tag = tag
+            p.translatesAutoresizingMaskIntoConstraints = false
+            // min 防挤、max 防撑爆；hugging 决定多余空间归谁（屏幕框拉伸，其余固定）。
+            p.setContentHuggingPriority(hugging, for: .horizontal)
+            p.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(p)
+            p.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            p.widthAnchor.constraint(greaterThanOrEqualToConstant: minW).isActive = true
+            p.widthAnchor.constraint(lessThanOrEqualToConstant: maxW).isActive = true
+            return p
         }
-        screenBtn = makeField(0, 420)
-        cameraBtn = makeField(1, 200)
-        audioBtn = makeField(2, 238)
-        layoutBtn = makeField(3, 200)
-        outputBtn = makeField(4, 180)
-        fieldBtns = [screenBtn, cameraBtn, audioBtn, layoutBtn, outputBtn]
-        for b in fieldBtns {
-            b.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4).isActive = true
+        screenPop = makeField(0, 170, 420, hugging: .defaultLow)
+        cameraPop = makeField(1, 120, 200)
+        audioPop = makeField(2, 178, 238)
+        layoutPop = makeField(3, 146, 200)
+        outputPop = makeField(4, 160, 184)
+        fieldPops = [screenPop, cameraPop, audioPop, layoutPop, outputPop]
+        for p in fieldPops {
+            p.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 6).isActive = true
         }
-        screenBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22).isActive = true
-        cameraBtn.leadingAnchor.constraint(equalTo: screenBtn.trailingAnchor, constant: 8).isActive = true
-        audioBtn.leadingAnchor.constraint(equalTo: cameraBtn.trailingAnchor, constant: 8).isActive = true
-        layoutBtn.leadingAnchor.constraint(equalTo: audioBtn.trailingAnchor, constant: 8).isActive = true
-        outputBtn.leadingAnchor.constraint(equalTo: layoutBtn.trailingAnchor, constant: 8).isActive = true
+        screenPop.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22).isActive = true
+        cameraPop.leadingAnchor.constraint(equalTo: screenPop.trailingAnchor, constant: 8).isActive = true
+        audioPop.leadingAnchor.constraint(equalTo: cameraPop.trailingAnchor, constant: 8).isActive = true
+        layoutPop.leadingAnchor.constraint(equalTo: audioPop.trailingAnchor, constant: 8).isActive = true
+        outputPop.leadingAnchor.constraint(equalTo: layoutPop.trailingAnchor, constant: 8).isActive = true
 
-        // 麦克风电平：原生进度条（录制中可见）
-        recordBtn = NSButton(frame: .zero)
-        recordBtn.isBordered = false
-        recordBtn.wantsLayer = true
-        recordBtn.layer?.backgroundColor = NSColor(red: 0.93, green: 0.28, blue: 0.23, alpha: 1).cgColor
-        recordBtn.layer?.cornerRadius = 21
-        recordBtn.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(recordBtn)
-        recordBtn.widthAnchor.constraint(equalToConstant: 145).isActive = true
-        recordBtn.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        recordBtn.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2).isActive = true
-        recordBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22).isActive = true
-        recordBtn.target = self
-        recordBtn.action = #selector(recordClicked)
+        // 录制胶囊：完全原生 NSButton —— macOS 26 对标准控件自动施加玻璃质感，
+        // 按下的膨胀/高光与 mouseUp 触发全部来自原生跟踪，不再自绘容器。
+        let capsule = NSButton(title: "●  录制", target: self, action: #selector(recordButtonClicked))
+        if #available(macOS 26.0, *) {
+            // 原生液态玻璃胶囊按钮：玻璃 bezel + capsule 轮廓（macOS 26 新增素材）。
+            capsule.bezelStyle = .glass
+            capsule.borderShape = .capsule
+        } else {
+            capsule.bezelStyle = .rounded
+        }
+        capsule.isBordered = true
+        capsule.bezelColor = NSColor(red: 0.93, green: 0.28, blue: 0.23, alpha: 1)
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(capsule)
+        recordCapsule = capsule
+        NSLayoutConstraint.activate([
+            capsule.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            capsule.heightAnchor.constraint(equalToConstant: 44),
+            capsule.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+            capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
+        ])
+        syncRecordTitle()
 
-        outputBtn.trailingAnchor.constraint(lessThanOrEqualTo: recordBtn.leadingAnchor, constant: -8).isActive = true
+        outputPop.trailingAnchor.constraint(lessThanOrEqualTo: recordCapsule.leadingAnchor, constant: -8).isActive = true
 
         // 列标题：每条用约束对齐到对应选框（leading 对齐、底边贴选框顶），不手算坐标。
-        for (i, b) in fieldBtns.enumerated() {
+        for (i, p) in fieldPops.enumerated() {
             let lab = CaptionLabel(text: Self.fieldCaptions[i])
             lab.translatesAutoresizingMaskIntoConstraints = false
             addSubview(lab)
             NSLayoutConstraint.activate([
-                lab.leadingAnchor.constraint(equalTo: b.leadingAnchor),
-                lab.bottomAnchor.constraint(equalTo: b.topAnchor, constant: -4),
+                lab.leadingAnchor.constraint(equalTo: p.leadingAnchor),
+                lab.bottomAnchor.constraint(equalTo: p.topAnchor, constant: -3),
                 lab.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             ])
         }
@@ -142,36 +164,28 @@ final class ControlBar: NSView {
         syncRecordTitle()
     }
 
-    /// 下拉按钮显示标题 = 列标签 · 当前值（标签并入原生按钮，零自绘）。
-    static func menuTitle(_ caption: String, _ value: String) -> String {
-        value.isEmpty ? caption : caption + " · " + value
-    }
-
-    // MARK: - 字段点击弹原生菜单
-
-    @objc private func fieldClicked(_ sender: NSButton) {
-        let menus = [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu]
-        guard sender.tag >= 0, sender.tag < menus.count, let menu = menus[sender.tag] else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 6), in: sender)
-    }
-
     private func syncFieldTitles() {
         let saved = OutputSetting(res: engine?.resOption ?? OutputSettingStore.current.res,
                                   fps: engine?.frameRate ?? OutputSettingStore.current.fps)
         let values = [currentScreenTitle, currentCameraTitle, currentAudioTitle,
                       engine?.layout.menuName ?? "选择布局…", saved.menuName]
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: NSColor(white: 0.15, alpha: 1),
-        ]
-        for (b, v) in zip(fieldBtns, values) {
-            b.attributedTitle = NSAttributedString(string: v + "  ▾", attributes: attrs)
+        for (i, pop) in fieldPops.enumerated() {
+            let value = values[i]
+            guard let menu = i < popMenus.count ? popMenus[i] : nil else { continue }
+            for it in menu.items where it.tag == Self.placeholderTag {
+                menu.removeItem(it)
+            }
+            let idx = menu.indexOfItem(withTitle: value)
+            if idx >= 0, !menu.item(at: idx)!.isHidden {
+                pop.selectItem(at: idx)
+            } else {
+                let placeholder = NSMenuItem(title: value, action: nil, keyEquivalent: "")
+                placeholder.tag = Self.placeholderTag
+                placeholder.isHidden = true
+                menu.insertItem(placeholder, at: 0)
+                pop.selectItem(at: 0)
+            }
         }
-        needsDisplay = true
-    }
-
-    @objc private func recordClicked() {
-        toggleRecording()
     }
 
     private func syncRecordTitle() {
@@ -183,9 +197,9 @@ final class ControlBar: NSView {
         } else {
             label = "●  录制"
         }
-        recordBtn.attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+        recordCapsule.attributedTitle = NSAttributedString(string: label, attributes: [
             .foregroundColor: NSColor.white,
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
         ])
     }
 
@@ -208,11 +222,15 @@ final class ControlBar: NSView {
         let outputSignature = "\(engine.resOption.rawValue)|\(engine.frameRate)|\(ExportPath.directory.path)"
         if outputSignature != frameOutputSignature { frameOutputSignature = outputSignature; rebuildOutputMenu() }
         syncSelectionTitles()
-        screenBtn.menu = screenMenu
-        cameraBtn.menu = cameraMenu
-        audioBtn.menu = audioMenu
-        layoutBtn.menu = layoutMenu
-        outputBtn.menu = outputMenu
+        screenPop.menu = screenMenu
+        cameraPop.menu = cameraMenu
+        audioPop.menu = audioMenu
+        layoutPop.menu = layoutMenu
+        outputPop.menu = outputMenu
+        popMenus = [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu]
+        for m in [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu] {
+            m?.autoenablesItems = false
+        }
         syncFieldTitles()
     }
 
@@ -484,7 +502,7 @@ final class ControlBar: NSView {
     }
 
     /// 供快捷键等外部调用
-    func recordButtonClicked() {
+    @objc func recordButtonClicked() {
         toggleRecording()
     }
 
@@ -745,7 +763,7 @@ final class CaptionLabel: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor(white: 0.95, alpha: 0.95),
+            .foregroundColor: NSColor.secondaryLabelColor,
         ]
         (text as NSString).draw(at: NSPoint(x: 0, y: (bounds.height - 13) / 2), withAttributes: attrs)
     }
@@ -777,5 +795,71 @@ final class ToastView: NSView {
         let ns = text as NSString
         let size = ns.size(withAttributes: attrs)
         ns.draw(in: NSRect(x: 10, y: bounds.midY - size.height / 2, width: bounds.width - 20, height: size.height), withAttributes: attrs)
+    }
+}
+
+/// 录制胶囊容器：承载液态玻璃胶囊与自绘标题，整体可点击。
+@MainActor
+final class RecordCapsuleView: NSView {
+    var onClick: (() -> Void)?
+
+    private var pressing = false
+
+    // 玻璃与标题是纯展示子视图：命中全部收归容器本身，否则子视图会吃掉点击。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    // 原生玻璃按钮手感：按下时膨胀（轻微放大）做按压反馈，
+    // 松开回弹后才触发动作——原生控件也是 mouseUp 触发，不是 mouseDown。
+    /// 按压反馈回调（true=按下，false=松开），由 ControlBar 接线做膨胀与高光。
+    var pressAnimator: ((Bool) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        pressing = true
+        pressAnimator?(true)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pressing else { return }
+        pressing = false
+        pressAnimator?(false)
+        // 在容器内松开才算一次点击（拖出去松开取消）。
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onClick?()
+        }
+    }
+}
+
+/// 胶囊自绘标题（居中）：玻璃 contentView 内不放原生控件，文字走自绘。
+@MainActor
+final class CapsuleTitleView: NSView {
+    init() {
+        super.init(frame: .zero)
+    }
+
+    var text: String = "" {
+        didSet { needsDisplay = true }
+    }
+    var textColor: NSColor = .labelColor {
+        didSet { needsDisplay = true }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .foregroundColor: textColor,
+            .paragraphStyle: style,
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        (text as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2,
+                                            y: (bounds.height - size.height) / 2),
+                                withAttributes: attrs)
     }
 }

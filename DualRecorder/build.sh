@@ -32,10 +32,20 @@ if [ -x "$ACTOOL" ]; then
 fi
 
 CERT="DualRecorder Dev CodeSigning"
-if codesign --force --deep --sign "$CERT" "$APP" 2>/dev/null; then
-    echo "✅ 已用自签证书签名（授权可跨重编译保持）"
+
+if security find-identity -v -p codesigning | grep -q "$CERT"; then
+  echo "🔏 用自签证书签名：$CERT"
+  codesign --force --sign "$CERT" --timestamp=none "$APP"
+  codesign --verify --strict --verbose=2 "$APP"
+  echo "✅ 签名校验通过"
+  echo "   当前签名身份（DR）："
+  codesign -d -r- "$APP" 2>&1 | sed 's/^/     /'
+elif [ "${ALLOW_ADHOC:-0}" = "1" ]; then
+  echo "⚠️  ALLOW_ADHOC=1 → ad-hoc 签名（仅调试，禁止发布）"
+  codesign --force --sign - "$APP"
 else
-    codesign --force --deep --sign - "$APP"
-    echo "⚠️ 未找到自签证书，回退 ad-hoc 签名（重编译后需重新授权）"
+  echo "❌ 找不到证书「$CERT」，构建中止"
+  echo "   原因：ad-hoc 每次编译身份都变，TCC 会认不出同一个 App，屏幕录制授权每次失效。"
+  echo "   只想本地临时调试：ALLOW_ADHOC=1 ./build.sh"
+  exit 1
 fi
-echo "✅ 构建完成: $APP"
