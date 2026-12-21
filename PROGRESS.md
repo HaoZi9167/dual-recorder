@@ -209,3 +209,13 @@ rec 直读模型不再双份真相；.animation(value:) 注入形变事务。
 实测：起录/暂停/暂停态停止/回闲置全链路通过，圆钮与胶囊均正常渲染。
 顺手清理：删死代码 RecordCapsuleView/CapsuleTitleView；ToastView 补 hitTest nil；
 录制计时 timer 改 RunLoop .common 模式（拖窗/菜单跟踪期间不停跳）。
+
+## 二十、定稿：弃形变、原生 .interactive() 按压（2026-12-22）
+
+用户定稿：去掉 glassEffectID 形变交接，恢复常驻视图布局 + 原生 .interactive()
+按压反馈（Button 玻璃自吃事件，按压涟漪/悬停高亮原生可用）。过渡仍为 spring 驱动
+的宽度/透明度/缩放连续插值；两枚玻璃保持 GlassEffectContainer(spacing: 0) 同组。
+glassEffectID 形变路线最终结论：NSHostingView 宿主下形变事务会留下不接收事件的
+残影层压住新视图、且 padding 占位框被合进玻璃层吃命中（外部排查证实），
+分层视觉/命中虽能救点击但视觉层吃不到事件、.interactive() 失效——鱼与熊掌，
+按用户决策取命中与原生按压，舍形变。
