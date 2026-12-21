@@ -138,3 +138,13 @@ Release：v1.0 / v1.1 / v1.2 已发布（含 zip）。当前 /Applications 装�
    TeamIdentifier=not set；spctl accepted（override=security disabled）。
 3. 已发布 GitHub Release `v2.0.0`（含更新说明与 `DualRecorder-2.0.0.zip` 资产），
    提交 `dd848f4`。
+
+## 十二、真暂停与圆形暂停按钮（2026-12-22）
+
+1. 旧暂停语义是「收尾当前分段并离线导出」，用户观感为「点暂停=中断录制并导出、
+   且仍显示录制中、停不下来」（closeSegment 后 recorder=nil，stopRecording 守卫失败）。
+   改为真冻结：暂停期间渲染循环不写帧、Recorder.enqueueAudio 门控不写音频、
+   分段计时器暂停；pts 挂钟计算使暂停区间在成片时间轴自然跳过。
+2. 录制胶囊左侧新增液态玻璃圆形暂停按钮（`.glass` + `borderShape = .circle`、白色 bezel、
+   pause.fill / play.fill 符号）：圆心 = 原胶囊左端圆角圆心（trailing-150pt）、半径 22pt = 胶囊圆角；
+   停止胶囊宽度约束 150→128 右端固定。菜单「暂停录制」补 ⌘P 快捷键。

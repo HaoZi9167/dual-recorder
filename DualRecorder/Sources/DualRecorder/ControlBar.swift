@@ -38,6 +38,8 @@ final class ControlBar: NSView {
     private var outputPop: NSPopUpButton!
     private var fieldPops: [NSPopUpButton] = []
     private var recordCapsule: NSButton!
+    private var capsuleWC: NSLayoutConstraint!
+    private var pauseBtn: NSButton!
     // 自建的五个菜单（setup 阶段 pop.menu 是弹窗按钮自带默认菜单，未初始化时
     // item(at:) 会抛 NSInternalInconsistencyException，同步只认这里登记的菜单）。
     private var popMenus: [NSMenu?] = [nil, nil, nil, nil, nil]
@@ -139,13 +141,41 @@ final class ControlBar: NSView {
         capsule.translatesAutoresizingMaskIntoConstraints = false
         addSubview(capsule)
         recordCapsule = capsule
+        capsuleWC = capsule.widthAnchor.constraint(equalToConstant: 150)
         NSLayoutConstraint.activate([
-            capsule.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            capsuleWC,
             capsule.heightAnchor.constraint(equalToConstant: 44),
             capsule.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
             capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
         ])
         syncRecordTitle()
+
+        // 录制态圆形暂停按钮：液态玻璃圆形，圆心 = 原胶囊左端圆角圆心（trailing-150），
+        // 半径 = 胶囊圆角半径 22；停止胶囊右端固定、向左缩短 22。
+        let pause = NSButton()
+        if #available(macOS 26.0, *) {
+            pause.bezelStyle = .glass
+            pause.borderShape = .circle
+        } else {
+            pause.bezelStyle = .rounded
+        }
+        pause.bezelColor = .white
+        pause.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "暂停")
+        pause.imagePosition = .imageOnly
+        pause.contentTintColor = .black
+        pause.target = self
+        pause.action = #selector(pauseButtonClicked)
+        pause.translatesAutoresizingMaskIntoConstraints = false
+        pause.alphaValue = 0
+        pause.isEnabled = false
+        addSubview(pause)
+        pauseBtn = pause
+        NSLayoutConstraint.activate([
+            pause.widthAnchor.constraint(equalToConstant: 44),
+            pause.heightAnchor.constraint(equalToConstant: 44),
+            pause.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            pause.centerXAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -150),
+        ])
 
         outputPop.trailingAnchor.constraint(lessThanOrEqualTo: recordCapsule.leadingAnchor, constant: -8).isActive = true
 
@@ -609,6 +639,16 @@ final class ControlBar: NSView {
             elapsedSeconds = 0
             paused = false
         }
+        NSAnimationContext.runAnimationGroup { [weak self] ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self?.capsuleWC.animator().constant = isRecording ? 128 : 150
+            self?.pauseBtn.alphaValue = isRecording ? 1 : 0
+        }
+        pauseBtn.isEnabled = isRecording
+        if !isRecording {
+            pauseBtn.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "暂停")
+        }
         rebuildMenus()
         syncRecordTitle()
         if isRecording {
@@ -733,6 +773,12 @@ final class ControlBar: NSView {
 
     func setPaused(_ isPaused: Bool) {
         paused = isPaused
+        pauseBtn.image = NSImage(systemSymbolName: isPaused ? "play.fill" : "pause.fill",
+                                 accessibilityDescription: nil)
+    }
+
+    @objc private func pauseButtonClicked() {
+        engine?.togglePause()
     }
 
     func setMicLevel(_ v: Float) {

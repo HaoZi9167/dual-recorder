@@ -472,9 +472,7 @@ final class Engine: NSObject {
         outputURL = currentTempURL
         isRecording = true
         sources.isRecording = true
-        segmentTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.rotateSegment() }
-        }
+        armSegmentTimer()
         onRecordingStateChanged?(true)
     }
 
@@ -509,17 +507,26 @@ final class Engine: NSObject {
         onPausedChanged?(false)
     }
 
-    /// 暂停/继续：暂停即收尾当前分段（离线混音），继续时开新分段。
+    /// 暂停/继续：真冻结——暂停期间不写帧也不写音频、不收尾分段不导出；
+    /// pts 按挂钟计算，暂停区间在成片时间轴里自然跳过。
     func togglePause() {
         guard isRecording else { return }
-        if !isPaused {
-            isPaused = true
-            closeSegment(isFinal: false)
-            onPausedChanged?(true)
+        isPaused.toggle()
+        recorder?.isPaused = isPaused
+        if isPaused {
+            segmentTimer?.invalidate()
+            segmentTimer = nil
         } else {
-            isPaused = false
-            openNextSegment()
-            onPausedChanged?(false)
+            lastCompositeTime = 0
+            armSegmentTimer()
+        }
+        onPausedChanged?(isPaused)
+    }
+
+    private func armSegmentTimer() {
+        segmentTimer?.invalidate()
+        segmentTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.rotateSegment() }
         }
     }
 

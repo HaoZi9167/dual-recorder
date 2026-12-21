@@ -181,7 +181,8 @@ final class MainWindowController: NSWindowController {
         recordItem.target = self
         appMenu.addItem(recordItem)
         recordMenuItem = recordItem
-        let pauseItem = NSMenuItem(title: "暂停录制", action: #selector(menuTogglePause), keyEquivalent: "")
+        let pauseItem = NSMenuItem(title: "暂停录制", action: #selector(menuTogglePause), keyEquivalent: "p")
+        pauseItem.keyEquivalentModifierMask = [.command, .option]
         pauseItem.target = self
         pauseItem.isHidden = true
         appMenu.addItem(pauseItem)

@@ -144,11 +144,15 @@ final class Recorder {
         enqueueAudio(sampleBuffer, to: \.sysInput)
     }
 
+    /// 真暂停：暂停期间音频帧不写入（视频由渲染循环上游门控）。
+    var isPaused = false
+
     func appendMuxedAudio(_ sampleBuffer: CMSampleBuffer) {
         enqueueAudio(sampleBuffer, to: \.muxedAudioInput)
     }
 
     private func enqueueAudio(_ sampleBuffer: CMSampleBuffer, to keyPath: KeyPath<Recorder, AVAssetWriterInput?>) {
+        guard !isPaused else { return }
         queue.async { [weak self] in
             guard let self, self.started, !self.isFinished,
                   let input = self[keyPath: keyPath], input.isReadyForMoreMediaData else { return }
