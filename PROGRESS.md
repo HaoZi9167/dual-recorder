@@ -272,8 +272,11 @@ glassEffectID 形变路线最终结论：NSHostingView 宿主下形变事务会�
 3. 仓库简介更新为纯产品能力描述；公开代码与文档中第三方项目字样清除；
    含该清理的提交说明曾提及清理对象，按要求改写说明并 force-push 重写 main 历史。
 
-## 二十七、非商用许可与 2.2.1（2026-12-23）
+## 二十七、开源许可与 2.2.1（2026-12-23）
 
-1. 添加根级 `LICENSE`：PolyForm Noncommercial License 1.0.0（含 Required Notice 行）；
-   README 增「许可」节说明非商用免费、商用需另行授权。
-2. 版本号 2.2.1(8)；无功能变更，release `v2.2.1`（dmg + zip）。
+1. 许可曾短暂采用 PolyForm Noncommercial 1.0.0 并发布 v2.2.1 后撤回：
+   上游参考项目为 GPL 协议，本项目随之改用 **GNU GPLv3**（根级 `LICENSE`，
+   含版权头与「或更高版本」声明）；README 许可节同步改写。
+2. 关于窗口（AboutWindow.swift）增开源标准声明行「开源许可：GNU GPL v3.0（或更高版本）」，
+   点击跳转仓库 LICENSE。
+3. 版本号 2.2.1(8)；无功能变更，重新发布 release `v2.2.1`（dmg + zip）。

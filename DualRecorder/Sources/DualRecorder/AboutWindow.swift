@@ -49,6 +49,18 @@ final class AboutWindowController: NSWindowController {
         version.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(version)
 
+        // 开源标准声明（GPLv3），点击跳转仓库 LICENSE
+        let license = NSButton()
+        license.isBordered = false
+        license.attributedTitle = NSAttributedString(
+            string: "开源许可：GNU GPL v3.0（或更高版本）",
+            attributes: [.foregroundColor: NSColor.linkColor,
+                         .font: NSFont.systemFont(ofSize: 12)])
+        license.target = self
+        license.action = #selector(openLicense)
+        license.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(license)
+
         updateButton.target = self
         updateButton.action = #selector(checkUpdates)
         updateButton.bezelStyle = .rounded
@@ -79,8 +91,11 @@ final class AboutWindowController: NSWindowController {
             version.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             version.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 4),
 
+            license.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            license.topAnchor.constraint(equalTo: version.bottomAnchor, constant: 4),
+
             updateButton.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            updateButton.topAnchor.constraint(equalTo: version.bottomAnchor, constant: 16),
+            updateButton.topAnchor.constraint(equalTo: license.bottomAnchor, constant: 14),
 
             statusLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             statusLabel.topAnchor.constraint(equalTo: updateButton.bottomAnchor, constant: 12),
@@ -129,6 +144,10 @@ final class AboutWindowController: NSWindowController {
                 }
             }
         }.resume()
+    }
+
+    @objc private func openLicense() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/HaoZi9167/dual-recorder/blob/main/LICENSE")!)
     }
 
     /// 逐段数字比较版本号（忽略非数字后缀），newer > current 返回 true。
