@@ -20,7 +20,7 @@ mkdir -p "$APP/Contents/Resources"
 ACTOOL=/Applications/Xcode.app/Contents/Developer/usr/bin/actool
 if [ -x "$ACTOOL" ]; then
   TMPICONS="$(mktemp -d)"
-  cp -R "../IconSources/new-icon/Dual Recorder.icon" "$TMPICONS/AppIcon.icon"
+  cp -R "../IconResources/Dual Recorder.icon" "$TMPICONS/AppIcon.icon"
   "$ACTOOL" "$TMPICONS/AppIcon.icon" --compile "$TMPICONS" --app-icon AppIcon \
     --output-partial-info-plist "$TMPICONS/partial.plist" \
     --include-all-app-icons --enable-on-demand-resources NO \
