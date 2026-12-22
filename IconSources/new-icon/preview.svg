@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 合成预览：仅用于看效果，导入 Icon Composer 时请用 01/02/03 三个分层文件。 -->
+  <title>预览</title>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C86F6"/>
+      <stop offset="1" stop-color="#5F6BEC"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="229" fill="url(#plate)"/>
+  <path d="M 470 670 H 250 Q 150 670 150 570 V 270 Q 150 170 250 170 H 690 Q 790 170 790 270 V 450"
+        fill="none" stroke="#FFFFFF" stroke-width="60" stroke-linecap="round"/>
+  <circle cx="762" cy="690" r="108" fill="#FFFFFF"/>
+  <path d="M 552 1024 Q 552 828 762 828 Q 972 828 972 1024 Z" fill="#FFFFFF"/>
+</svg>

@@ -148,7 +148,7 @@ final class ControlBar: NSView {
 
         // 列标题：每条用约束对齐到对应选框（leading 对齐、底边贴选框顶），不手算坐标。
         for (i, p) in fieldPops.enumerated() {
-            let lab = CaptionLabel(text: Self.fieldCaptions[i])
+            let lab = Self.makeCaption(Self.fieldCaptions[i])
             lab.translatesAutoresizingMaskIntoConstraints = false
             addSubview(lab)
             NSLayoutConstraint.activate([
@@ -226,6 +226,15 @@ final class ControlBar: NSView {
             m?.autoenablesItems = false
         }
         syncFieldTitles()
+    }
+
+    /// 字段列标题：原生 NSTextField 标签（不自绘）。
+    private static func makeCaption(_ text: String) -> NSTextField {
+        let lab = NSTextField(labelWithString: text)
+        lab.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        lab.textColor = .secondaryLabelColor
+        lab.heightAnchor.constraint(equalToConstant: 15).isActive = true
+        return lab
     }
 
     private func rebuildScreenMenu() {
@@ -754,30 +763,6 @@ final class ControlBar: NSView {
     func setMixProgress(_ p: Double?) {
         mixText = p.map { "整理音频… \(Int($0 * 100))%" }
         syncRecordTitle()
-    }
-}
-
-/// 列小标题：自绘单行小字；位置由外部约束对齐到对应选框，不拦鼠标。
-@MainActor
-final class CaptionLabel: NSView {
-    let text: String
-
-    init(text: String) {
-        self.text = text
-        super.init(frame: .zero)
-        heightAnchor.constraint(equalToConstant: 15).isActive = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-        (text as NSString).draw(at: NSPoint(x: 0, y: (bounds.height - 13) / 2), withAttributes: attrs)
     }
 }
 

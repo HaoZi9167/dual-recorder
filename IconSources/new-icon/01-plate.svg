@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 层 1：底板。整幅满铺，圆角交给系统/Icon Composer 的形状裁切；
+       若不用本层，可直接在 icon.json 的 fill 里填同款渐变。 -->
+  <title>底板渐变</title>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C86F6"/>
+      <stop offset="1" stop-color="#5F6BEC"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#plate)"/>
+</svg>
