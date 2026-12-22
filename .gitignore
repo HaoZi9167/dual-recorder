@@ -1,3 +1,2 @@
-.DS_Store
-DualRecorder/.build/
-DualRecorder/build/
+DualRecorder*.dmg
+DualRecorder*.zip
