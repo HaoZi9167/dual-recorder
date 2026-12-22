@@ -14,8 +14,6 @@
     <array><string>zh-Hans</string></array>
     <key>CFBundleExecutable</key>
     <string>DualRecorder</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>

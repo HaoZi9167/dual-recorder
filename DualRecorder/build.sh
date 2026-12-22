@@ -16,8 +16,7 @@ mkdir -p "$APP/Contents/MacOS"
 cp .build/release/DualRecorder "$APP/Contents/MacOS/DualRecorder"
 cp Info.plist "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
-cp ../IconSources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-# 用 actool 把 .icon 编译成 Assets.car（macOS 26 原生图标，避免系统灰框；旧系统回退到 icns）
+# 用 actool 把 .icon 编译成 Assets.car（macOS 26+ 原生图标）；icns 回退资源由维护者用 Icon Composer 自行导出后放 Resources
 ACTOOL=/Applications/Xcode.app/Contents/Developer/usr/bin/actool
 if [ -x "$ACTOOL" ]; then
   TMPICONS="$(mktemp -d)"
