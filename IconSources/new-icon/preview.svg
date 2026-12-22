@@ -9,6 +9,11 @@
   </defs>
   <rect width="1024" height="1024" rx="229" fill="url(#plate)"/>
   <rect x="150" y="170" width="640" height="500" rx="96" fill="#FFFFFF"/>
+  <!-- 预览示意：人像层带一圈底板色间隔环；分层文件 03 保持纯白，间隔由 Icon Composer 自加。 -->
+  <g stroke="#6F7AF1" stroke-width="44">
+    <circle cx="762" cy="690" r="108"/>
+    <path d="M 552 1024 Q 552 828 762 828 Q 972 828 972 1024 Z"/>
+  </g>
   <circle cx="762" cy="690" r="108" fill="#FFFFFF"/>
   <path d="M 552 1024 Q 552 828 762 828 Q 972 828 972 1024 Z" fill="#FFFFFF"/>
 </svg>
