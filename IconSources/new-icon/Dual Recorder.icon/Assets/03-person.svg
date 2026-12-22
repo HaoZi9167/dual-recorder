@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 层 3：人像。头 + 肩剪影落在右下角缺口处；
+       与轮廓断口之间留约 100px 空隙，露出底板色形成描边间隔。 -->
+  <title>人像</title>
+  <circle cx="762" cy="690" r="108" fill="#FFFFFF"/>
+  <path d="M 552 1024 Q 552 828 762 828 Q 972 828 972 1024 Z" fill="#FFFFFF"/>
+</svg>
