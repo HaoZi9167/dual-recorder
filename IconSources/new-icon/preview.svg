@@ -8,8 +8,7 @@
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="229" fill="url(#plate)"/>
-  <path d="M 470 670 H 250 Q 150 670 150 570 V 270 Q 150 170 250 170 H 690 Q 790 170 790 270 V 450"
-        fill="none" stroke="#FFFFFF" stroke-width="60" stroke-linecap="round"/>
+  <rect x="150" y="170" width="640" height="500" rx="96" fill="#FFFFFF"/>
   <circle cx="762" cy="690" r="108" fill="#FFFFFF"/>
   <path d="M 552 1024 Q 552 828 762 828 Q 972 828 972 1024 Z" fill="#FFFFFF"/>
 </svg>

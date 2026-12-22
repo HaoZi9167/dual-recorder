@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- 层 2：屏幕轮廓。圆角矩形描边，右下角留缺口给人像叠压；
-       线帽 round，缺口断口圆润。 -->
-  <title>屏幕轮廓</title>
-  <path d="M 470 670 H 250 Q 150 670 150 570 V 270 Q 150 170 250 170 H 690 Q 790 170 790 270 V 450"
-        fill="none" stroke="#FFFFFF" stroke-width="60" stroke-linecap="round"/>
+  <!-- 层 2：屏幕面板。整块实心圆角矩形，无缺口；
+       人像由上层自行叠放（需要间隔圈的话在 Icon Composer 里给人像层加描边/遮罩）。 -->
+  <title>屏幕面板</title>
+  <rect x="150" y="170" width="640" height="500" rx="96" fill="#FFFFFF"/>
 </svg>
