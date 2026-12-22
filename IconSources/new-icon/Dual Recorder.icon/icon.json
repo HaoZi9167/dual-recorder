@@ -10,22 +10,30 @@
       "layers" : [
         {
           "blend-mode" : "normal",
-          "fill" : {
-            "linear-gradient" : [
-              "extended-gray:1.00000,1.00000",
-              "display-p3:0.46503,0.75134,0.82720,1.00000"
-            ],
-            "orientation" : {
-              "start" : {
-                "x" : 1,
-                "y" : 1
-              },
-              "stop" : {
-                "x" : 0,
-                "y" : -0.8137726244343889
+          "fill-specializations" : [
+            {
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.81960,0.83458,1.00000,1.00000",
+                  "display-p3:0.73533,0.93058,1.00000,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 1,
+                    "y" : 1
+                  },
+                  "stop" : {
+                    "x" : 0,
+                    "y" : 0
+                  }
+                }
               }
+            },
+            {
+              "appearance" : "dark",
+              "value" : "automatic"
             }
-          },
+          ],
           "glass" : true,
           "image-name" : "03-person.svg",
           "name" : "03-person",
@@ -51,8 +59,28 @@
     {
       "layers" : [
         {
-          "blend-mode" : "normal",
-          "fill" : "none",
+          "blend-mode-specializations" : [
+            {
+              "value" : "normal"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "normal"
+            }
+          ],
+          "fill-specializations" : [
+            {
+              "value" : "none"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "automatic"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "automatic"
+            }
+          ],
           "image-name" : "02-screen.svg",
           "name" : "02-screen",
           "opacity" : 0.6,
