@@ -1,3 +1,5 @@
+<img src="IconResources/icon-transparent-2048.png" alt="Dual Recorder 图标" width="160">
+
 # Dual Recorder — 双通道录屏
 
 macOS 原生双通道录屏：屏幕与摄像头**同录一个文件**，按布局实时合成，录完离线混音，输出单个 `.mp4`。
