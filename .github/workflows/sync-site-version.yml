@@ -29,10 +29,11 @@ jobs:
       - name: 更新站点静态版本号与下载链接
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
+          VER="${TAG#v}"   # 资产文件名不带 v 前缀（DualRecorder-2.2.1.dmg）
           F=docs/index.html
           sed -i "s|id=\"version-badge\">最新版本 v[0-9.]*</span>|id=\"version-badge\">最新版本 ${TAG}</span>|" "$F"
-          sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.dmg|releases/download/${TAG}/DualRecorder-${TAG}.dmg|" "$F"
-          sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.zip|releases/download/${TAG}/DualRecorder-${TAG}.zip|" "$F"
+          sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.dmg|releases/download/${TAG}/DualRecorder-${VER}.dmg|" "$F"
+          sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.zip|releases/download/${TAG}/DualRecorder-${VER}.zip|" "$F"
           if git diff --quiet -- "$F"; then
             echo "版本号已是 $TAG，无需提交"
             exit 0
