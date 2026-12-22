@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dual Recorder — macOS 原生双通道录屏</title>
+<meta name="description" content="macOS 原生双通道录屏工具：屏幕与摄像头同录一路文件，实时合成、离线混音；真暂停、画中画布局、麦克风 / 系统音频录制。">
+<style>
+  :root {
+    --cyan: #00e5ff;
+    --violet: #7f00fd;
+    --ink: #1c1d26;
+    --muted: #6b7280;
+    --bg: #ffffff;
+    --card: #f6f7fb;
+    --line: #e5e7eb;
+    --grad: linear-gradient(135deg, var(--cyan), var(--violet));
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #f2f3f7; --muted: #9aa1ad; --bg: #101116; --card: #1a1c23; --line: #2a2d36; }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--bg); color: var(--ink);
+    line-height: 1.7; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+  header.hero { padding: 72px 0 48px; text-align: center; }
+  header.hero img {
+    width: 132px; height: 132px;
+    filter: drop-shadow(0 12px 28px rgba(127, 0, 253, .28));
+  }
+  h1 { font-size: 40px; letter-spacing: -.5px; margin-top: 20px; }
+  .tagline { color: var(--muted); font-size: 18px; margin-top: 10px; }
+  .badge {
+    display: inline-block; margin-top: 16px; padding: 4px 14px;
+    border-radius: 999px; background: var(--card); border: 1px solid var(--line);
+    font-size: 13px; color: var(--muted);
+  }
+  .cta { margin-top: 28px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 13px 30px; border-radius: 14px;
+    font-size: 16px; font-weight: 600; text-decoration: none;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover { transform: translateY(-2px); }
+  .btn-primary { color: #fff; background: var(--grad); box-shadow: 0 8px 24px rgba(0, 197, 255, .30); }
+  .btn-ghost { color: var(--ink); background: var(--card); border: 1px solid var(--line); }
+  .alt-links { margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .alt-links a { color: inherit; }
+  section { padding: 40px 0; }
+  h2 { font-size: 26px; margin-bottom: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 20px 22px;
+  }
+  .card h3 { font-size: 16px; margin-bottom: 6px; }
+  .card p { font-size: 14px; color: var(--muted); }
+  ul.plain { list-style: none; }
+  ul.plain li { padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 15px; }
+  ul.plain li:last-child { border-bottom: none; }
+  ul.plain li strong { font-weight: 600; }
+  .note {
+    margin-top: 18px; padding: 14px 18px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--line);
+    font-size: 14px; color: var(--muted);
+  }
+  .timeline li { position: relative; }
+  .timeline .ver { font-weight: 700; }
+  footer { padding: 40px 0 56px; text-align: center; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  footer a { color: inherit; }
+  code { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <img src="assets/icon.png" alt="Dual Recorder 图标">
+    <h1>Dual Recorder</h1>
+    <p class="tagline">macOS 原生双通道录屏：屏幕与摄像头同录一路文件<br>实时合成、离线混音，真暂停与画中画布局</p>
+    <span class="badge" id="version-badge">最新版本 v2.2</span>
+    <div class="cta">
+      <a class="btn btn-primary" id="dl-dmg" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.2/DualRecorder-2.2.dmg">下载 .dmg</a>
+      <a class="btn btn-ghost" id="dl-zip" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.2/DualRecorder-2.2.zip">下载 .zip</a>
+    </div>
+    <p class="alt-links">或前往 <a href="https://github.com/HaoZi9167/dual-recorder/releases">GitHub Releases</a> · <a href="https://github.com/HaoZi9167/dual-recorder">项目仓库</a></p>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="features">
+  <h2>它能干什么</h2>
+  <div class="grid">
+    <div class="card"><h3>双通道一路文件</h3><p>屏幕与摄像头画面按布局实时合成，录完离线混音，输出单个 <code>.mp4</code>，不用后期对轨。</p></div>
+    <div class="card"><h3>真暂停</h3><p>暂停时视频帧、音频与计时全部冻结，继续录不丢段、不错位。</p></div>
+    <div class="card"><h3>画中画布局</h3><p>摄像头小窗 G2 超椭圆圆角 + 柔阴影，新帧触发出现，慢出帧相机宁可晚不假。</p></div>
+    <div class="card"><h3>液态玻璃控件</h3><p>录制控件为 macOS 原生液态玻璃胶囊，按压膨胀、高光、触发全由系统提供。</p></div>
+    <div class="card"><h3>音频可控</h3><p>麦克风 / 系统音频独立开关与音量，分段录制音频自动对齐。</p></div>
+    <div class="card"><h3>自动分段</h3><p>单文件超过 30 分钟自动分段续录，长会议无忧。</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <h2>安装与权限</h2>
+  <ul class="plain">
+    <li><strong>系统要求：</strong>macOS 27 及以上（Apple Silicon / Intel 通用）。</li>
+    <li><strong>安装：</strong>下载 dmg 或 zip，解压后把 App 拖入「应用程序」。</li>
+    <li><strong>权限：</strong>首次启动需授予「屏幕录制」「摄像头」「麦克风」，在「系统设置 → 隐私与安全性」中勾选。</li>
+  </ul>
+  <p class="note">本软件以自签证书 <code>DualRecorder Dev CodeSigning</code> 签名（未公证）。首次打开请右键 → 打开，或在「系统设置 → 隐私与安全性」中点击「仍要打开」；签名身份跨重编译稳定，权限无需重复勾选。</p>
+</section>
+
+<section id="changelog">
+  <h2>版本亮点</h2>
+  <ul class="plain timeline">
+    <li><span class="ver">v2.2</span>：修复暂停 / 分段导致烧录音频缺段（音频时间戳按已写入帧数计算，与挂钟、暂停补偿解耦）；分段切换重置音视频时间轴；底栏菜单原生勾选、交互组件全原生；全新 Icon Composer 图标（液态玻璃分层、G2 超椭圆圆角、深色模式变体）。</li>
+    <li><span class="ver">v2.1</span>：录制控件定稿——液态玻璃胶囊 + 圆钮同组容器、瞬时状态切换；真暂停；画中画隐形门控；录制计时改 <code>RunLoop .common</code>，拖窗 / 菜单跟踪期间不停跳。</li>
+    <li><span class="ver">v2.0</span>：画中画小窗 G2 超椭圆圆角 + 外发散柔阴影；录制胶囊改原生液态玻璃按钮；底栏自动隐藏、拖拽唤醒。</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Dual Recorder · <a href="https://github.com/HaoZi9167/dual-recorder">GitHub</a> · 本页为静态托管，下载文件来自 GitHub Releases
+  </div>
+</footer>
+
+<script>
+  // 静态页自动跟随最新 release：拉取 tag 与 dmg / zip 资源链接，失败则保留页面内置的 v2.2 兜底
+  fetch('https://api.github.com/repos/HaoZi9167/dual-recorder/releases/latest')
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+    .then(function (data) {
+      var badge = document.getElementById('version-badge');
+      if (data.tag_name) badge.textContent = '最新版本 ' + data.tag_name;
+      (data.assets || []).forEach(function (a) {
+        if (/\.dmg$/i.test(a.name)) document.getElementById('dl-dmg').href = a.browser_download_url;
+        if (/\.zip$/i.test(a.name)) document.getElementById('dl-zip').href = a.browser_download_url;
+      });
+    })
+    .catch(function () { /* 离线或限流时静默保留兜底链接 */ });
+</script>
+
+</body>
+</html>
