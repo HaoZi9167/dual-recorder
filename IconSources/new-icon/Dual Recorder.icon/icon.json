@@ -14,7 +14,7 @@
             {
               "value" : {
                 "linear-gradient" : [
-                  "display-p3:0.81960,0.83458,1.00000,1.00000",
+                  "display-p3:0.81982,0.83447,1.00000,1.00000",
                   "display-p3:0.73533,0.93058,1.00000,1.00000"
                 ],
                 "orientation" : {
@@ -31,7 +31,22 @@
             },
             {
               "appearance" : "dark",
-              "value" : "automatic"
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.81982,0.83447,1.00000,1.00000",
+                  "display-p3:0.73533,0.93058,1.00000,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0,
+                    "y" : 0
+                  },
+                  "stop" : {
+                    "x" : 1,
+                    "y" : 1
+                  }
+                }
+              }
             }
           ],
           "glass" : true,
