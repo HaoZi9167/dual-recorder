@@ -271,3 +271,9 @@ glassEffectID 形变路线最终结论：NSHostingView 宿主下形变事务会�
    下载按钮下小字入口点击弹窗讲「未知开发者」三种解法。
 3. 仓库简介更新为纯产品能力描述；公开代码与文档中第三方项目字样清除；
    含该清理的提交说明曾提及清理对象，按要求改写说明并 force-push 重写 main 历史。
+
+## 二十七、非商用许可与 2.2.1（2026-12-23）
+
+1. 添加根级 `LICENSE`：PolyForm Noncommercial License 1.0.0（含 Required Notice 行）；
+   README 增「许可」节说明非商用免费、商用需另行授权。
+2. 版本号 2.2.1(8)；无功能变更，release `v2.2.1`（dmg + zip）。
