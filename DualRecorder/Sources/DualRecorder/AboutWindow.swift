@@ -53,7 +53,7 @@ final class AboutWindowController: NSWindowController {
         let license = NSButton()
         license.isBordered = false
         license.attributedTitle = NSAttributedString(
-            string: "开源许可：GNU GPL v3.0（或更高版本）",
+            string: "开源许可：GNU AGPL v3.0（或更高版本）",
             attributes: [.foregroundColor: NSColor.linkColor,
                          .font: NSFont.systemFont(ofSize: 12)])
         license.target = self
