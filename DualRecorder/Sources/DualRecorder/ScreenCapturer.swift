@@ -56,7 +56,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
 
                 let config = SCStreamConfiguration()
-                // QuickRecorder 的做法：用 contentRect（点）× filter.pointPixelScale（点→像素），
+                // 关键换算：用 contentRect（点）× filter.pointPixelScale（点→像素），
                 // 显式请求 Retina 原生像素尺寸。不能把 contentRect 直接当像素，也不能只依赖默认值。
                 let scale = Int(filter.pointPixelScale)
                 config.width = max(1, Int(filter.contentRect.width) * max(1, scale))

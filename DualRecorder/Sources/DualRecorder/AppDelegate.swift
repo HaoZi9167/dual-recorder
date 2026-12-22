@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// QuickRecorder 同款初始化：向 CoreMediaIO 声明本进程需要看到
+    /// 初始化：向 CoreMediaIO 声明本进程需要看到
     /// screen capture 类采集设备（含 USB iOS 设备的 AVFoundation muxed 源）。
     /// 必须在任何 AVCaptureDevice.DiscoverySession / ScreenCaptureKit 之前设置。
     private func enableScreenCaptureDevices() {

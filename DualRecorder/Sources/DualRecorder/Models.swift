@@ -7,7 +7,7 @@ enum SourceKind: Hashable {
     case window(String)   // window ID
     case camera(String)   // uniqueID
     case mic(String)      // uniqueID
-    case muxed(String)    // AVFoundation 复合设备视频（USB iOS 设备，QuickRecorder 同路径）
+    case muxed(String)    // AVFoundation 复合设备视频（USB iOS 设备）
 }
 
 struct ScreenSource: Equatable, CustomStringConvertible {

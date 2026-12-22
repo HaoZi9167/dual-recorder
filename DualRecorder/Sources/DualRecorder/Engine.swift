@@ -151,7 +151,7 @@ final class Engine: NSObject {
                         default: return "" }
         } ?? ""
         if case let .muxed(deviceID)? = source {
-            // USB 复合设备走 AVFoundation 的 muxed 路径（QuickRecorder 同路径）
+            // USB 复合设备走 AVFoundation 的 muxed 路径
             capturer.stop()
             isMuxedSource = true
             muxedDeviceID = deviceID

@@ -47,7 +47,7 @@ final class Recorder {
             AVVideoCodecKey: codec == .h265 ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
-            // QuickRecorder 写法：颜色三元组必须整体放在 AVVideoColorPropertiesKey 字典内，
+            // 颜色三元组必须整体放在 AVVideoColorPropertiesKey 字典内，
             // 而不是平铺在 outputSettings 顶层（顶层写法会被忽略，导致偏色）。
             AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,

@@ -114,6 +114,16 @@
   <p class="note">本软件以自签证书 <code>DualRecorder Dev CodeSigning</code> 签名（未公证）。首次打开请右键 → 打开，或在「系统设置 → 隐私与安全性」中点击「仍要打开」；签名身份跨重编译稳定，权限无需重复勾选。</p>
 </section>
 
+<section id="unidentified">
+  <h2>如何解决「未知开发者」提示</h2>
+  <ul class="plain">
+    <li><strong>方法一（推荐）：</strong>在「应用程序」中<strong>右键（或 Control + 单击）Dual Recorder → 打开</strong>，在弹出的对话框里再点一次「打开」即可，之后可正常双击启动。</li>
+    <li><strong>方法二：</strong>双击被拦截后，打开「系统设置 → 隐私与安全性」，在「安全性」一栏找到「已阻止 Dual Recorder.app 打开…」的提示，点击旁边的<strong>「仍要打开」</strong>。</li>
+    <li><strong>方法三（终端）：</strong>执行 <code>xattr -dr com.apple.quarantine /Applications/DualRecorder.app</code> 移除隔离属性后直接打开。</li>
+  </ul>
+  <p class="note">提示来自 macOS 的 Gatekeeper 机制：应用未走 Apple 公证流程而已，并非检测到恶意行为。上述任一方法只需操作一次。</p>
+</section>
+
 <section id="changelog">
   <h2>版本亮点</h2>
   <ul class="plain timeline">

@@ -13,7 +13,7 @@ final class SourcesManager: NSObject {
     private(set) var deviceScreens: [ScreenSource] = []
     /// 通过系统镜像功能接入的设备画面（以窗口形式出现）
     private(set) var deviceWindows: [WindowSource] = []
-    /// USB 复合设备（QuickRecorder 同路径：externalUnknown + muxed）
+    /// USB 复合设备（externalUnknown + muxed）
     private(set) var muxedDevices: [CameraSource] = []
 
     var onSourcesChanged: (() -> Void)?
@@ -181,7 +181,7 @@ final class SourcesManager: NSObject {
             var ws: [WindowSource] = []
             if includeWindows {
             // 只列真实可录的窗口：前端可见、尺寸大于 40pt，排除桌面小组件、通知中心、
-            // Dock、菜单栏、状态栏、系统覆盖层等非窗口条目（与 QuickRecorder 的过滤思路一致）。
+            // Dock、菜单栏、状态栏、系统覆盖层等非窗口条目。
             let excludedBundleIDs: Set<String> = [
                 "", "com.apple.dock", "com.apple.controlcenter", "com.apple.notificationcenterui",
                 "com.apple.systemuiserver", "com.apple.WindowManager", "com.apple.wallpaperagent",

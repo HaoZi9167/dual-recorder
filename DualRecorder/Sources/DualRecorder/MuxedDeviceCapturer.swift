@@ -3,7 +3,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 
-/// USB iOS 设备采集（AVFoundation muxed 设备，QuickRecorder 同设备路径）：
+/// USB iOS 设备采集（AVFoundation muxed 设备）：
 /// 用一个 AVCaptureSession 同时输出视频帧（给合成器预览/录制）和音频帧（给 Recorder）。
 /// 画面统一走引擎合成器，因此画中画、镜像、拖动、缩放对 USB 源同样生效。
 final class MuxedDeviceCapturer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
