@@ -98,11 +98,12 @@ final class MainWindowController: NSWindowController {
     }
 
     private func setupEngine() {
-        engine.sources.onSourcesChanged = { [weak self] in
-            self?.engine.applyDefaultsOnce()
+        // 挂到引擎的合成回调上：不要覆盖 sources.onSourcesChanged，
+        // 否则引擎内部的 validateSelectedSources（失效回退/提醒）会被顶掉。
+        engine.onSourcesChanged = { [weak self] in
             self?.controlBar.rebuildMenus()
         }
-        engine.sources.onAVDevicesChanged = { [weak self] in
+        engine.onAVDevicesChanged = { [weak self] in
             self?.engine.applyDefaultsOnce()
             self?.controlBar.rebuildMenus()
         }
@@ -136,7 +137,8 @@ final class MainWindowController: NSWindowController {
         engine.onSourceInvalidated = { [weak self] wasRecording in
             guard let self else { return }
             self.controlBar.rebuildMenus()
-            if wasRecording { self.showSourceInvalidatedNotice() }
+            // 预览中源消失也要提醒，不能静默停在最后一帧。
+            self.showSourceInvalidatedNotice(wasRecording: wasRecording)
         }
         engine.onPausedChanged = { [weak self] paused in
             self?.updatePauseUI(paused)
@@ -149,18 +151,22 @@ final class MainWindowController: NSWindowController {
         startAutomaticScan()
     }
 
-    private var scanTimer: Timer?
+    private var scanTask: Task<Void, Never>?
     private func startAutomaticScan() {
-        scanTimer?.invalidate()
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                // 扫描只读设备清单；不改 capture session、不调用渲染/录制或其文件句柄。
-                await self.engine.sources.refreshPeriodically()
+        scanTask?.cancel()
+        scanTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                // 下拉菜单打开期间跳过本轮扫描：AV 设备发现同步跑在主线程，
+                // 撞上菜单打开就会卡一下（表现为展开停顿、勾晚出来）。
+                if self.controlBar.anyMenuOpen { continue }
+                // 每秒强制全量扫描输入源（只读清单，不碰 capture session/渲染/录制）。
+                // 用结构化并发循环而非 Timer：不依赖 RunLoop 模式，GUI 会话下也稳定触发。
+                self.engine.sources.forceScan()
             }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        scanTimer = timer
     }
 
     private func setupMenu() {
@@ -408,12 +414,15 @@ extension MainWindowController: UNUserNotificationCenterDelegate {
 }
 
 extension MainWindowController {
-    /// 源失效自动结束录制后的全窗口提示：压暗背景 + 居中文本面板，数秒后自动消失。
-    func showSourceInvalidatedNotice() {
+    /// 源失效时的全窗口提示：压暗背景 + 居中文本面板，数秒后自动消失。
+    /// 录制中失效说明录制已自动结束；仅预览时失效则提示已切回默认输入源。
+    func showSourceInvalidatedNotice(wasRecording: Bool) {
         guard let window, let contentView = window.contentView else { return }
         let overlay = NoticeOverlay(
-            title: "录制已自动结束",
-            body: "视频源已失效（设备拔出或窗口关闭），已切换回默认输入源")
+            title: wasRecording ? "录制已自动结束" : "输入源已失效",
+            body: wasRecording
+                ? "视频源已失效（设备拔出或窗口关闭），录制已自动结束并切换回默认输入源"
+                : "视频源已失效（设备拔出或窗口关闭），已切换回默认输入源")
         overlay.alphaValue = 0
         overlay.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(overlay)
@@ -483,3 +492,4 @@ final class NoticeOverlay: NSView {
         bs.draw(at: NSPoint(x: panel.midX - bsize.width / 2, y: titleY - bsize.height - 10), withAttributes: bodyAttrs)
     }
 }
+

@@ -2,6 +2,8 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
+/// 临时诊断日志（写 /tmp/drscan.log，绕开统一日志的路由差异）。
+
 @MainActor
 final class SourcesManager: NSObject {
     private(set) var cameras: [CameraSource] = []
@@ -33,14 +35,19 @@ final class SourcesManager: NSObject {
         beginPeriodicRefresh()
     }
 
-    func refreshPeriodically() async {
-        guard let generation = refreshGeneration else { return }
-        let before = SourceCatalog.snapshot(self)
+    /// 强制每秒全量扫描一次输入源：摄像头/麦克风立即扫，屏幕/窗口走
+    /// requestScreenRefresh（并发安全、录制中只扫屏幕不扫窗口）。
+    /// 清单有变化才回调刷新菜单，避免菜单被无意义重建。
+    func forceScan() {
         refreshAVDevices()
-        guard SourceCatalog.snapshot(self) != before else { return }
-        if Task.isCancelled || generation != refreshGeneration { return }
-        if !isRecording { requestScreenRefresh() }
         onAVDevicesChanged?()
+        guard screenRefreshTask == nil else { return }
+        screenRefreshTask = Task { [weak self] in
+            defer { self?.screenRefreshTask = nil }
+            guard let self, !Task.isCancelled else { return }
+            // 无条件全量扫描（含窗口）：不做任何变化检测，每秒刷新一次列表。
+            await self.refreshScreenContent(includeWindows: true)
+        }
     }
 
     private var refreshGeneration: Int?
@@ -61,20 +68,7 @@ final class SourcesManager: NSObject {
     }
 
     private func scheduleRefresh(generation: Int) {
-        scheduleNextRefresh(generation: generation)
-    }
-
-    private func scheduleNextRefresh(generation: Int) {
-        refreshTask?.cancel()
-        refreshTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, self.refreshGeneration == generation,
-                  let running = self.screenRefreshTask else { return }
-            await running.value
-            guard !Task.isCancelled, self.refreshGeneration == generation else { return }
-            if !self.isRecording { self.requestScreenRefresh() }
-            self.scheduleNextRefresh(generation: generation)
-        }
+        // 周期扫描改由主窗口的 1 秒 Timer 调 forceScan() 驱动，这里不再自排任务。
     }
 
     private func screenAccessAllowed() -> Bool {
@@ -164,7 +158,9 @@ final class SourcesManager: NSObject {
     }
 
     private func refreshScreenContent(includeWindows: Bool) async {
-        guard screenAccessAllowed() else { return }
+        guard screenAccessAllowed() else {
+            return
+        }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             var ss: [ScreenSource] = []
@@ -213,9 +209,9 @@ final class SourcesManager: NSObject {
             windows = ws
 
             classifyDevices()
+            // 无条件回调刷新列表/菜单（每秒一次），不做变化检测。
             onSourcesChanged?()
         } catch {
-            NSLog("ScreenCaptureKit 枚举失败: \(error)")
         }
     }
 
@@ -227,3 +223,4 @@ final class SourcesManager: NSObject {
         deviceWindows = []
     }
 }
+

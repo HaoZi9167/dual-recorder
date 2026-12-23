@@ -71,6 +71,8 @@
   section { padding: 40px 0; }
   h2 { font-size: 26px; margin-bottom: 20px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  #shots .grid { grid-template-columns: 1fr; gap: 18px; }
+  #shots img { width: 100%; border-radius: 14px; border: 1px solid var(--line); display: block; }
   .card {
     background: var(--card); border: 1px solid var(--line);
     border-radius: 16px; padding: 20px 22px;
@@ -100,10 +102,10 @@
     <img src="assets/icon.png" alt="Dual Recorder 图标">
     <h1>Dual Recorder</h1>
     <p class="tagline">macOS 原生双通道录屏：屏幕与摄像头同录一路文件<br>实时合成、离线混音，真暂停与画中画布局</p>
-    <span class="badge" id="version-badge">最新版本 v2.2.1</span>
+    <span class="badge" id="version-badge">最新版本 v2.3</span>
     <div class="cta">
-      <a class="btn btn-primary" id="dl-dmg" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.2.1/DualRecorder-2.2.1.dmg">下载 .dmg</a>
-      <a class="btn btn-ghost" id="dl-zip" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.2.1/DualRecorder-2.2.1.zip">下载 .zip</a>
+      <a class="btn btn-primary" id="dl-dmg" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.3/DualRecorder-2.3.dmg">下载 .dmg</a>
+      <a class="btn btn-ghost" id="dl-zip" href="https://github.com/HaoZi9167/dual-recorder/releases/download/v2.3/DualRecorder-2.3.zip">下载 .zip</a>
     </div>
     <p class="alt-links">或前往 <a href="https://github.com/HaoZi9167/dual-recorder/releases">GitHub Releases</a> · <a href="https://github.com/HaoZi9167/dual-recorder">项目仓库</a></p>
     <p class="hint-link"><a id="open-gk" role="button" tabindex="0">打开软件时提示「未知开发者」？点击查看解决办法</a></p>
@@ -124,6 +126,15 @@
   </div>
 </section>
 
+<section id="shots">
+  <h2>演示截图</h2>
+  <div class="grid shots">
+    <img src="assets/demo-1.png" alt="演示截图 1：屏幕 + 摄像头画中画布局" loading="lazy">
+    <img src="assets/demo-2.png" alt="演示截图 2：左右分屏布局" loading="lazy">
+    <img src="assets/demo-3.png" alt="演示截图 3：录制控件与输出设置" loading="lazy">
+  </div>
+</section>
+
 <section id="install">
   <h2>安装与权限</h2>
   <ul class="plain">
@@ -137,6 +148,7 @@
 <section id="changelog">
   <h2>版本亮点</h2>
   <ul class="plain timeline">
+    <li><span class="ver">v2.3</span>：底栏五个下拉框统一 pullsDown 分组样式（分组头 + 原生勾选 + 固定标题），音频标题在系统音频开启时前置 SF Symbol 扬声器；修正输入源 / 摄像头选中项不打勾；输入源每秒扫描循环化并修复回调覆盖，菜单打开期间让路扫描、展开不再停顿；源失效自动回退默认源并提示。</li>
     <li><span class="ver">v2.2</span>：修复暂停 / 分段导致烧录音频缺段（音频时间戳按已写入帧数计算，与挂钟、暂停补偿解耦）；分段切换重置音视频时间轴；底栏菜单原生勾选、交互组件全原生；全新 Icon Composer 图标（液态玻璃分层、G2 超椭圆圆角、深色模式变体）。</li>
     <li><span class="ver">v2.1</span>：录制控件定稿——液态玻璃胶囊 + 圆钮同组容器、瞬时状态切换；真暂停；画中画隐形门控；录制计时改 <code>RunLoop .common</code>，拖窗 / 菜单跟踪期间不停跳。</li>
     <li><span class="ver">v2.0</span>：画中画小窗 G2 超椭圆圆角 + 外发散柔阴影；录制胶囊改原生液态玻璃按钮；底栏自动隐藏、拖拽唤醒。</li>

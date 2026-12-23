@@ -12,7 +12,7 @@ import SwiftUI
 /// 列标题（输入源/摄像头/…）自绘小字置于选框上方（draw(at:) 点式绘制可靠）。
 /// 鼠标静止 2 秒自动隐藏底栏（录制中不隐藏）；暂停按钮已按需求移除。
 @MainActor
-final class ControlBar: NSView {
+final class ControlBar: NSView, NSMenuDelegate {
     weak var engine: Engine?
 
     // 列标题与当前选项
@@ -42,7 +42,6 @@ final class ControlBar: NSView {
     private var recordModel: RecordControlModel!
     // 自建的五个菜单（setup 阶段 pop.menu 是弹窗按钮自带默认菜单，未初始化时
     // item(at:) 会抛 NSInternalInconsistencyException，同步只认这里登记的菜单）。
-    private var popMenus: [NSMenu?] = [nil, nil, nil, nil, nil]
     // 隐藏占位项标记：标题不在菜单里时插一条 isHidden 项仅供选框显示标题，
     // 下拉列表不显示它（否则菜单首行会出现重复的当前选中项）。
     private static let placeholderTag = -999
@@ -58,10 +57,12 @@ final class ControlBar: NSView {
     private var recordStart = Date()
 
     // 签名去抖
-    private var frameSourceSignature = ""
-    private var frameOutputSignature = ""
-    private var frameAudioSignature = ""
-    private var frameCameraSignature = ""
+    /// 当前处于打开跟踪中的菜单（menuNeedsUpdate/menuDidClose 维护）：
+    /// 打开期间不重建，打开瞬间整体重建，杜绝重复/残留条目。
+    private var openMenus = Set<NSMenu>()
+
+    /// 是否有下拉菜单正处于打开跟踪中：每秒扫描据此让路，避免菜单打开卡顿。
+    var anyMenuOpen: Bool { !openMenus.isEmpty }
 
     // 自动隐藏
     private var hideTimer: Timer?
@@ -98,8 +99,9 @@ final class ControlBar: NSView {
         ])
 
         func makeField(_ tag: Int, _ minW: CGFloat, _ maxW: CGFloat,
-                       hugging: NSLayoutConstraint.Priority = .defaultHigh) -> NSPopUpButton {
-            let p = NSPopUpButton(frame: .zero, pullsDown: false)
+                       hugging: NSLayoutConstraint.Priority = .defaultHigh,
+                       pullsDown: Bool = false) -> NSPopUpButton {
+            let p = NSPopUpButton(frame: .zero, pullsDown: pullsDown)
             p.font = .systemFont(ofSize: 12)
             p.controlSize = .small
             p.tag = tag
@@ -113,11 +115,13 @@ final class ControlBar: NSView {
             p.widthAnchor.constraint(lessThanOrEqualToConstant: maxW).isActive = true
             return p
         }
-        screenPop = makeField(0, 170, 420, hugging: .defaultLow)
-        cameraPop = makeField(1, 120, 200)
-        audioPop = makeField(2, 178, 238)
-        layoutPop = makeField(3, 146, 200)
-        outputPop = makeField(4, 160, 184)
+        // 全部用 pullsDown 样式：按钮标题固定取自菜单首项（隐藏标题项），
+        // 点任何条目（含动作项）都不会改写按钮标题；勾选按 id 手动维护。
+        screenPop = makeField(0, 170, 420, hugging: .defaultLow, pullsDown: true)
+        cameraPop = makeField(1, 120, 200, pullsDown: true)
+        audioPop = makeField(2, 178, 238, pullsDown: true)
+        layoutPop = makeField(3, 146, 200, pullsDown: true)
+        outputPop = makeField(4, 160, 184, pullsDown: true)
         fieldPops = [screenPop, cameraPop, audioPop, layoutPop, outputPop]
         for p in fieldPops {
             p.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 6).isActive = true
@@ -157,6 +161,23 @@ final class ControlBar: NSView {
                 lab.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             ])
         }
+        screenMenu = NSMenu(title: "屏幕 / 设备")
+        cameraMenu = NSMenu(title: "摄像头")
+        audioMenu = NSMenu(title: "音频输入")
+        layoutMenu = NSMenu()
+        outputMenu = NSMenu(title: "输出设置")
+        for menu in [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu] {
+            menu?.autoenablesItems = false
+            menu?.delegate = self
+        }
+        // 菜单挂到对应选框按钮上（pullsDown 首项即按钮标题）。
+        if fieldPops.count >= 5 {
+            screenPop.menu = screenMenu
+            cameraPop.menu = cameraMenu
+            audioPop.menu = audioMenu
+            layoutPop.menu = layoutMenu
+            outputPop.menu = outputMenu
+        }
         syncFieldTitles()
         syncRecordTitle()
     }
@@ -166,23 +187,34 @@ final class ControlBar: NSView {
                                   fps: engine?.frameRate ?? OutputSettingStore.current.fps)
         let values = [currentScreenTitle, currentCameraTitle, currentAudioTitle,
                       engine?.layout.menuName ?? "选择布局…", saved.menuName]
-        for (i, pop) in fieldPops.enumerated() {
-            let value = values[i]
-            guard let menu = i < popMenus.count ? popMenus[i] : nil else { continue }
-            for it in menu.items where it.tag == Self.placeholderTag {
-                menu.removeItem(it)
-            }
-            let idx = menu.indexOfItem(withTitle: value)
-            if idx >= 0, !menu.item(at: idx)!.isHidden {
-                pop.selectItem(at: idx)
+        // 标题统一写在每个菜单的首项（pullsDown 隐藏标题项）上；按钮标题再兜底刷一次。
+        for (i, menu) in [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu].enumerated() {
+            guard let menu, let first = menu.items.first else { continue }
+            if first.title != values[i] { first.title = values[i] }
+            fieldPops[i].setTitle(values[i])
+        }
+        // 系统音频开启时，音频标题开头加一个 SF Symbol 扬声器。
+        if let first = audioMenu?.items.first {
+            if engine?.captureSystemAudio == true {
+                first.attributedTitle = Self.speakerPrefixed(values[2])
             } else {
-                let placeholder = NSMenuItem(title: value, action: nil, keyEquivalent: "")
-                placeholder.tag = Self.placeholderTag
-                placeholder.isHidden = true
-                menu.insertItem(placeholder, at: 0)
-                pop.selectItem(at: 0)
+                first.attributedTitle = nil
             }
         }
+    }
+
+    /// SF Symbol 扬声器 + 空格 + 文字：作为菜单标题项的 attributedTitle。
+    private static func speakerPrefixed(_ text: String) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: "")
+        if let img = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil) {
+            let att = NSTextAttachment()
+            att.image = img
+            att.bounds = CGRect(x: 0, y: -3, width: 13, height: 13)
+            result.append(NSAttributedString(attachment: att))
+            result.append(NSAttributedString(string: " "))
+        }
+        result.append(NSAttributedString(string: text))
+        return result
     }
 
     private func syncRecordTitle() {
@@ -201,34 +233,24 @@ final class ControlBar: NSView {
 
     func rebuildMenus() {
         guard let engine else { return }
-        let sources = engine.sources
-        rebuildLayoutMenu()
-        let signature = SourceCatalog.snapshot(sources)
-        if signature != frameSourceSignature || currentSourceSelection != engine.selectedSourceID {
-            frameSourceSignature = signature
-            rebuildScreenMenu()
-        }
-        let audioSignature = "\(engine.captureSystemAudio)|\(engine.micInputID ?? "")" + sources.mics.map(\.description).joined(separator: "\u{1F}")
-        if audioSignature != frameAudioSignature {
-            frameAudioSignature = audioSignature
-            rebuildAudioMenu()
-        }
-        let outputSignature = "\(engine.resOption.rawValue)|\(engine.frameRate)|\(ExportPath.directory.path)"
-        if outputSignature != frameOutputSignature { frameOutputSignature = outputSignature; rebuildOutputMenu() }
         syncSelectionTitles()
-        screenPop.menu = screenMenu
-        cameraPop.menu = cameraMenu
-        audioPop.menu = audioMenu
-        layoutPop.menu = layoutMenu
-        outputPop.menu = outputMenu
-        popMenus = [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu]
-        for m in [screenMenu, cameraMenu, audioMenu, layoutMenu, outputMenu] {
-            m?.autoenablesItems = false
-        }
+        // 统一按「输出设置」方案：未打开的菜单整体重建（含首项隐藏标题项、分组与勾选）；
+        // 打开中的菜单不动，打开瞬间由 menuNeedsUpdate 再整体重建一遍。
+        if let m = screenMenu, !openMenus.contains(m) { populateScreenMenu(m) }
+        if let m = cameraMenu, !openMenus.contains(m) { populateCameraMenu(m) }
+        if let m = audioMenu, !openMenus.contains(m) { populateAudioMenu(m) }
+        if let m = layoutMenu, !openMenus.contains(m) { populateLayoutMenu(m) }
+        if let m = outputMenu, !openMenus.contains(m) { populateOutputMenu(m) }
         syncFieldTitles()
     }
 
-    /// 字段列标题：原生 NSTextField 标签（不自绘）。
+    /// pullsDown 首项（隐藏标题项）：决定按钮标题、不出现在菜单列表里。
+    private func addTitleItem(_ m: NSMenu, _ title: String) {
+        let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        it.isEnabled = true
+        m.addItem(it)
+    }
+
     private static func makeCaption(_ text: String) -> NSTextField {
         let lab = NSTextField(labelWithString: text)
         lab.font = NSFont.systemFont(ofSize: 11, weight: .medium)
@@ -237,79 +259,126 @@ final class ControlBar: NSView {
         return lab
     }
 
-    private func rebuildScreenMenu() {
+    private func populateScreenMenu(_ m: NSMenu) {
         guard let engine else { return }
         let sources = engine.sources
-        let screenMenu = NSMenu(title: "屏幕 / 设备")
-        screenMenu.autoenablesItems = false
-        func addScreenSection(_ title: String) {
-            if !screenMenu.items.contains(where: { !$0.isSeparatorItem }) { screenMenu.addItem(.separator()) }
-            let item = NSMenuItem.sectionHeader(title: title)
-            item.isEnabled = false
-            screenMenu.addItem(item)
+        m.removeAllItems()
+        addTitleItem(m, currentScreenTitle)
+        func addSection(_ title: String) {
+            if m.items.count > 1 { m.addItem(.separator()) }
+            let header = NSMenuItem.sectionHeader(title: title)
+            header.isEnabled = false
+            m.addItem(header)
         }
-        func addScreenEntry(_ title: String, _ id: String) {
+        func addEntry(_ title: String, _ id: String) {
             let item = NSMenuItem(title: title, action: #selector(screenItemPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = id
-            screenMenu.addItem(item)
+            // selectedSourceID 存裸 id，representedObject 带前缀：去前缀再比。
+            item.state = repID(id) == engine.selectedSourceID ? .on : .off
+            m.addItem(item)
         }
         let deviceScreens = sources.deviceScreens
         let deviceWindows = sources.deviceWindows
         if sources.screens.isEmpty && sources.windows.isEmpty {
             let hint = NSMenuItem(title: "⚠️ 未检测到屏幕/窗口 — 请在「系统设置 → 隐私与安全性 → 屏幕录制」中授权本应用，将自动刷新", action: nil, keyEquivalent: "")
             hint.isEnabled = false
-            screenMenu.addItem(hint)
+            m.addItem(hint)
         }
-        let muxed = sources.muxedDevices
-        let showDeviceSection = !deviceScreens.isEmpty || !deviceWindows.isEmpty || !muxed.isEmpty
+        let showDeviceSection = !deviceScreens.isEmpty || !deviceWindows.isEmpty || !sources.muxedDevices.isEmpty
         if showDeviceSection {
-            addScreenSection("连接的设备")
-            for d in muxed { addScreenEntry(d.name, "muxed:\(d.id)") }
-            for d in deviceScreens { addScreenEntry("\(d.name)  \(d.width)×\(d.height)", "screen:\(d.id)") }
-            for w in deviceWindows { addScreenEntry(w.name, "window:\(w.id)") }
+            addSection("连接的设备")
+            for d in sources.muxedDevices { addEntry(d.name, "muxed:\(d.id)") }
+            for d in deviceScreens { addEntry("\(d.name)  \(d.width)×\(d.height)", "screen:\(d.id)") }
+            for w in deviceWindows { addEntry(w.name, "window:\(w.id)") }
         }
-        addScreenSection("显示器")
+        addSection("显示器")
         for s in sources.screens where !deviceScreens.contains(where: { $0.id == s.id }) {
-            addScreenEntry("\(s.name)  \(s.width)×\(s.height)", "screen:\(s.id)")
+            addEntry("\(s.name)  \(s.width)×\(s.height)", "screen:\(s.id)")
         }
-        addScreenSection("窗口")
+        addSection("窗口")
         for w in sources.windows where !deviceWindows.contains(where: { $0.id == w.id }) {
-            addScreenEntry(w.name, "window:\(w.id)")
+            addEntry(w.name, "window:\(w.id)")
         }
-        self.screenMenu = screenMenu
+    }
 
-        let camMenu = NSMenu(title: "摄像头")
-        camMenu.autoenablesItems = false
+    private func populateCameraMenu(_ m: NSMenu) {
+        guard let engine else { return }
+        let sources = engine.sources
+        m.removeAllItems()
+        addTitleItem(m, currentCameraTitle)
         let noneCam = NSMenuItem(title: "不使用摄像头", action: #selector(camItemPicked(_:)), keyEquivalent: "")
         noneCam.target = self
         noneCam.representedObject = ""
         noneCam.state = engine.selectedCameraID.isEmpty ? .on : .off
-        camMenu.addItem(noneCam)
+        m.addItem(noneCam)
         for c in sources.cameras where !c.isDevice {
             let item = NSMenuItem(title: c.name, action: #selector(camItemPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = "camera:\(c.id)"
-            camMenu.addItem(item)
+            item.state = c.id == engine.selectedCameraID ? .on : .off
+            m.addItem(item)
         }
         for c in sources.deviceCameras {
             let item = NSMenuItem(title: c.name, action: #selector(camItemPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = "camera:\(c.id)"
-            camMenu.addItem(item)
+            item.state = c.id == engine.selectedCameraID ? .on : .off
+            m.addItem(item)
         }
-        camMenu.addItem(.separator())
-        let mirrorMenuHeader = NSMenuItem.sectionHeader(title: "镜像摄像头")
-        mirrorMenuHeader.isEnabled = false
-        camMenu.addItem(mirrorMenuHeader)
+        m.addItem(.separator())
+        let mirrorHeader = NSMenuItem.sectionHeader(title: "镜像摄像头")
+        mirrorHeader.isEnabled = false
+        m.addItem(mirrorHeader)
         let mirrorItem = NSMenuItem(title: "开启水平镜像", action: #selector(toggleMirrorFromMenu(_:)), keyEquivalent: "")
         mirrorItem.target = self
         mirrorItem.state = currentMirrorState ? .on : .off
-        camMenu.addItem(mirrorItem)
-        let camListSig = camMenu.items.map(\.title).joined(separator: "\u{1F}") + engine.selectedCameraID + "\(currentMirrorState)"
-        if camListSig != frameCameraSignature {
-            frameCameraSignature = camListSig
-            self.cameraMenu = camMenu
+        m.addItem(mirrorItem)
+    }
+
+    private func populateAudioMenu(_ m: NSMenu) {
+        guard let engine else { return }
+        if engine.micInputID != currentMicSelection {
+            currentMicSelection = engine.micInputID
+            if let id = engine.micInputID,
+               let selected = engine.sources.mics.first(where: { $0.id == id }) {
+                currentAudioTitle = (selected.isDevice ? "📱 " : "") + selected.name
+            } else {
+                currentAudioTitle = "不使用麦克风"
+            }
+        }
+        m.removeAllItems()
+        addTitleItem(m, currentAudioTitle)
+        addHeader(in: m, title: "麦克风")
+        addChoice(in: m, title: "不使用麦克风", object: "", action: #selector(pickMic(_:)), marked: engine.micInputID == nil)
+        for item in engine.sources.mics {
+            addChoice(in: m, title: item.name, object: item.id, action: #selector(pickMic(_:)), marked: item.id == engine.micInputID)
+        }
+        addHeader(in: m, title: "系统音频")
+        let toggle = NSMenuItem(title: "录制系统音频", action: #selector(pickSystemAudio(_:)), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = engine.captureSystemAudio ? .on : .off
+        m.addItem(toggle)
+    }
+
+    /// 底栏布局菜单：分组小标题 + 录制中组内可切。
+    private func populateLayoutMenu(_ m: NSMenu) {
+        guard let engine else { return }
+        m.removeAllItems()
+        addTitleItem(m, engine.layout.menuName)
+        var lastSection: LayoutSection?
+        for mode in LayoutMode.allCases {
+            if mode.section != lastSection {
+                if lastSection != nil { m.addItem(.separator()) }
+                m.addItem(NSMenuItem.sectionHeader(title: mode.section == .pip ? "画中画" : "分屏"))
+                lastSection = mode.section
+            }
+            let it = NSMenuItem(title: mode.menuName, action: #selector(layoutItemPicked(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = mode
+            it.state = engine.layout == mode ? .on : .off
+            it.isEnabled = !engine.isRecording || mode.section == engine.layout.section
+            m.addItem(it)
         }
     }
 
@@ -325,16 +394,20 @@ final class ControlBar: NSView {
     }
 
     private func addHeader(in menu: NSMenu, title: String) {
-        if menu.items.contains(where: { !$0.isSeparatorItem }) { menu.addItem(.separator()) }
+        // 首项是 pullsDown 的隐藏标题项，不在它前面加分隔线。
+        if menu.items.count > 1 { menu.addItem(.separator()) }
         let header = NSMenuItem.sectionHeader(title: title)
         header.isEnabled = false
         menu.addItem(header)
     }
 
-    private func rebuildOutputMenu() {
-        let saved = OutputSetting(res: engine?.resOption ?? OutputSettingStore.current.res,
-                                  fps: engine?.frameRate ?? OutputSettingStore.current.fps)
-        let m = NSMenu(title: "输出设置")
+    /// 按内存中保存的选项 id（编码/分辨率/帧率）重建菜单项并打勾。
+    /// id 是持久化标识，文案只是 id 的映射；每次打开菜单都重填一遍，
+    /// 杜绝残留勾选、多余条目和选区高亮。
+    private func populateOutputMenu(_ m: NSMenu) {
+        let saved = OutputSettingStore.current
+        m.removeAllItems()
+        addTitleItem(m, saved.menuName)
         addHeader(in: m, title: "视频编码")
         for codec in VideoCodec.allCases {
             addChoice(in: m, title: codec.menuName, object: codec, action: #selector(pickCodec(_:)),
@@ -355,7 +428,42 @@ final class ControlBar: NSView {
         let open = NSMenuItem(title: "在访达中打开输出目录", action: #selector(revealExportDirectory), keyEquivalent: "")
         open.target = self
         m.addItem(open)
-        outputMenu = m
+    }
+
+    /// 打开瞬间整体重填：五个菜单统一走这里，勾选按 id 重打、条目不残留。
+    nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
+        MainActor.assumeIsolated {
+            guard let idx = [self.screenMenu, self.cameraMenu, self.audioMenu, self.layoutMenu, self.outputMenu]
+                .firstIndex(where: { $0 === menu }) else { return }
+            self.openMenus.insert(menu)
+            switch idx {
+            case 0: self.populateScreenMenu(menu)
+            case 1: self.populateCameraMenu(menu)
+            case 2: self.populateAudioMenu(menu)
+            case 3: self.populateLayoutMenu(menu)
+            default: self.populateOutputMenu(menu)
+            }
+            self.syncFieldTitles()
+        }
+    }
+
+    /// 输出设置选框标题：用内存里保存的 id 查映射表得到「分辨率 · 帧率」
+    /// （如「跟随源 · 30 fps」），不读任何配置文件。
+    private func syncOutputBoxTitle() {
+        let name = OutputSettingStore.current.menuName
+        outputPop.setTitle(name)
+        // pullsDown 按钮标题由首项（标题项）决定，同步改它。
+        if let first = outputMenu?.items.first, !first.isSeparatorItem {
+            first.title = name
+        }
+    }
+
+    /// 菜单关闭后兜底：清掉打开跟踪，标题按 id 映射刷回固定格式。
+    nonisolated func menuDidClose(_ menu: NSMenu) {
+        MainActor.assumeIsolated {
+            self.openMenus.remove(menu)
+            self.syncFieldTitles()
+        }
     }
 
     @objc private func chooseExportDirectory() {
@@ -366,55 +474,6 @@ final class ControlBar: NSView {
         try? FileManager.default.createDirectory(at: ExportPath.directory, withIntermediateDirectories: true)
         NSWorkspace.shared.open(ExportPath.directory)
     }
-
-    private func rebuildAudioMenu() {
-        guard let engine else { return }
-        if engine.micInputID != currentMicSelection {
-            currentMicSelection = engine.micInputID
-            if let id = engine.micInputID,
-               let selected = engine.sources.mics.first(where: { $0.id == id }) {
-                currentAudioTitle = (selected.isDevice ? "📱 " : "") + selected.name
-            } else {
-                currentAudioTitle = "不使用麦克风"
-            }
-        }
-        let m = NSMenu(title: "音频输入")
-        addHeader(in: m, title: "麦克风")
-        addChoice(in: m, title: "不使用麦克风", object: "", action: #selector(pickMic(_:)), marked: engine.micInputID == nil)
-        for item in engine.sources.mics {
-            addChoice(in: m, title: item.name, object: item.id, action: #selector(pickMic(_:)), marked: item.id == engine.micInputID)
-        }
-        addHeader(in: m, title: "系统音频")
-        let toggle = NSMenuItem(title: "录制系统音频", action: #selector(pickSystemAudio(_:)), keyEquivalent: "")
-        toggle.target = self
-        toggle.state = engine.captureSystemAudio ? .on : .off
-        m.addItem(toggle)
-        audioMenu = m
-    }
-
-    /// 底栏布局菜单：分组小标题 + 录制中组内可切。
-    private func rebuildLayoutMenu() {
-        guard let engine else { return }
-        let m = NSMenu()
-        m.autoenablesItems = false
-        var lastSection: LayoutSection?
-        for mode in LayoutMode.allCases {
-            if mode.section != lastSection {
-                if lastSection != nil { m.addItem(.separator()) }
-                m.addItem(NSMenuItem.sectionHeader(title: mode.section == .pip ? "画中画" : "分屏"))
-                lastSection = mode.section
-            }
-            let it = NSMenuItem(title: mode.menuName, action: #selector(layoutItemPicked(_:)), keyEquivalent: "")
-            it.target = self
-            it.representedObject = mode
-            it.state = engine.layout == mode ? .on : .off
-            it.isEnabled = !engine.isRecording || mode.section == engine.layout.section
-            m.addItem(it)
-        }
-        layoutMenu = m
-    }
-
-    // MARK: - 动作
 
     @objc private func screenItemPicked(_ sender: NSMenuItem) {
         guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
@@ -444,7 +503,7 @@ final class ControlBar: NSView {
         engine.startCaptureSessionIfNeeded()
         let selected = sender.title
         currentAudioTitle = id.isEmpty ? "不使用麦克风" : selected
-        rebuildAudioMenu()
+        rebuildMenus()
         needsDisplay = true
     }
 
@@ -464,7 +523,7 @@ final class ControlBar: NSView {
         guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let codec = sender.representedObject as? VideoCodec else { return }
         OutputSettingStore.codec = codec
-        rebuildMenus()
+        if let m = outputMenu { populateOutputMenu(m) }
     }
 
     @objc private func pickResolution(_ sender: NSMenuItem) {
@@ -484,7 +543,9 @@ final class ControlBar: NSView {
         engine.resOption = setting.res
         engine.frameRate = setting.fps
         OutputSettingStore.current = setting
-        rebuildOutputMenu()
+        // 标题与勾选就地刷新：不整体重建菜单，避免选择后标题/界面卡一下。
+        syncOutputBoxTitle()
+        if let m = outputMenu { populateOutputMenu(m) }
         if !engine.isRecording {
             engine.updateRenderRate()
             if let source = engine.capturer.currentSource { engine.selectScreen(source) }
@@ -496,14 +557,13 @@ final class ControlBar: NSView {
         guard !recording else { showToast("录制中不能更改该设置，请先停止录制"); return }
         guard let engine else { return }
         engine.setSystemAudioEnabled(!engine.captureSystemAudio)
-        rebuildAudioMenu()
+        rebuildMenus()
     }
 
     @objc private func toggleMirrorFromMenu(_ sender: NSMenuItem) {
         guard let engine else { return }
         currentMirrorState.toggle()
         engine.mirrorCamera = currentMirrorState
-        frameCameraSignature = ""
         rebuildMenus()
     }
 

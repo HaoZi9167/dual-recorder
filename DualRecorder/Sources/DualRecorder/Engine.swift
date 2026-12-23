@@ -88,6 +88,8 @@ final class Engine: NSObject {
     var onCaptureError: ((Error) -> Void)?
     /// 所选视频源失效（设备拔出/窗口关闭）时回调；参数为「失效时是否正在录制」。
     var onSourceInvalidated: ((Bool) -> Void)?
+    /// 设备清单变化时供 UI 刷新；校验回退仍由引擎内部执行。
+    var onAVDevicesChanged: (() -> Void)?
     var onMicLevel: ((Float) -> Void)?
     var onPausedChanged: ((Bool) -> Void)?
 
@@ -99,11 +101,19 @@ final class Engine: NSObject {
             self?.validateSelectedSources()
         }
         sources.onAVDevicesChanged = { [weak self] in
+            self?.onAVDevicesChanged?()
             self?.validateSelectedSources()
         }
         capturer.onScreenFrame = { [weak self] pb in self?.setScreenFrame(pb) }
         capturer.onSystemAudio = { [weak self] sb in self?.recorder?.appendSystemAudio(sb) }
-        capturer.onStreamError = { [weak self] err in self?.onCaptureError?(err) }
+        capturer.onStreamError = { [weak self] err in
+            guard let self else { return }
+            // 源消失（窗口关闭/设备拔出）引发的流错误：走失效回退+提醒，
+            // 不弹权限式告警（模态框会阻塞主线程，回退永远轮不到执行）。
+            let alive = self.isAnySelectedSourceAlive()
+            self.validateSelectedSources()
+            if alive { self.onCaptureError?(err) }
+        }
         muxedCapturer.onPreviewChanged = { [weak self] in
             Task { @MainActor [weak self] in self?.renderTick() }
         }
@@ -167,6 +177,20 @@ final class Engine: NSObject {
         }
     }
 
+    /// 当前所选视频源是否仍在扫描清单里（屏幕/窗口/复合设备/摄像头）。
+    func isAnySelectedSourceAlive() -> Bool {
+        if !selectedSourceID.isEmpty {
+            let alive = sources.screens.contains { $0.id == selectedSourceID }
+                || sources.windows.contains { $0.id == selectedSourceID }
+                || sources.muxedDevices.contains { $0.id == selectedSourceID }
+            if alive { return true }
+        }
+        if !selectedCameraID.isEmpty, AVCaptureDevice(uniqueID: selectedCameraID) != nil {
+            return true
+        }
+        return false
+    }
+
     /// 所选视频源失效（USB 设备拔出、窗口关闭等）时自动回退默认源；
     /// 录制中失效则先结束录制，再经回调通知 UI 弹提示。
     func validateSelectedSources() {
@@ -190,7 +214,12 @@ final class Engine: NSObject {
                 selectScreen(nil)
             }
         }
-        DispatchQueue.main.async { self.onSourceInvalidated?(wasRecording) }
+        DispatchQueue.main.async {
+            self.onSourceInvalidated?(wasRecording)
+            // 回退后立刻强制合成一帧：清除旧源的最后一帧残留（小窗停在最后一帧）。
+            self.lastCompositeTime = 0
+            self.renderTick()
+        }
     }
 
     func selectCamera(_ id: String?) {
