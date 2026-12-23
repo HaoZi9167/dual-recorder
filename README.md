@@ -7,9 +7,9 @@ macOS 原生双通道录屏：屏幕与摄像头**同录一个文件**，按布�
 ## 演示截图
 
 <p align="center">
-  <img src="docs/assets/demo-1.png" alt="演示截图 1：屏幕 + 摄像头画中画布局" width="720"><br>
-  <img src="docs/assets/demo-2.png" alt="演示截图 2：左右分屏布局" width="720"><br>
-  <img src="docs/assets/demo-3.png" alt="演示截图 3：录制控件与输出设置" width="720">
+  <img src="docs/assets/demo-1.png" alt="演示截图 1：画中画布局——PowerPoint 窗口 + 摄像头小窗，录制中" width="720"><br>
+  <img src="docs/assets/demo-2.png" alt="演示截图 2：画中画布局——壁纸窗口 + 摄像头小窗" width="720"><br>
+  <img src="docs/assets/demo-3.png" alt="演示截图 3：外接设备录制——iPad" width="720">
 </p>
 
 ## 它能干什么
