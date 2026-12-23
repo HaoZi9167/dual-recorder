@@ -644,7 +644,7 @@ final class ControlBar: NSView, NSMenuDelegate {
             for it in menu?.items ?? [] where it.action != nil {
                 if recording && it.state != .on {
                     it.attributedTitle = NSAttributedString(string: it.title, attributes: [
-                        .foregroundColor: NSColor(white: 0.55, alpha: 1),
+                        .foregroundColor: NSColor.disabledControlTextColor,
                     ])
                 } else {
                     it.attributedTitle = nil

@@ -23,11 +23,17 @@ final class MainWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
-        window.appearance = NSAppearance(named: .darkAqua)
+        // 不强制外观：跟随系统浅色 / 深色模式（观察者注册见 super.init 之后）。
         window.minSize = NSSize(width: 1040, height: 540)
         window.maxSize = NSSize(width: 10000, height: 10000)
         window.center()
         super.init(window: window)
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshWindowBackground()
+        }
         window.delegate = self
         engine.sources.engineIdle = !engine.isRecording
         setupUI()
@@ -64,6 +70,7 @@ final class MainWindowController: NSWindowController {
         let content = NSView()
         content.wantsLayer = true
         content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        refreshWindowBackground()
         window.contentView = content
 
         canvas.translatesAutoresizingMaskIntoConstraints = false
@@ -149,6 +156,13 @@ final class MainWindowController: NSWindowController {
         controlBar.rebuildMenus()
         engine.startRendering()
         startAutomaticScan()
+    }
+
+    /// 系统外观切换后刷新窗口背景（cgColor 是快照，需重设）。
+    private func refreshWindowBackground() {
+        guard let content = window?.contentView else { return }
+        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        controlBar.needsDisplay = true
     }
 
     private var scanTask: Task<Void, Never>?

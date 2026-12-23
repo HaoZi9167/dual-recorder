@@ -3,6 +3,9 @@ name: sync-site-version
 on:
   release:
     types: [published]
+  schedule:
+    # 每日 UTC 16:23（北京 00:23）兜底同步：release 触发漏跑或限流时也能跟上最新 tag
+    - cron: '23 16 * * *'
   workflow_dispatch:
     inputs:
       tag:
@@ -23,6 +26,8 @@ jobs:
         run: |
           TAG="${{ github.event.release.tag_name }}"
           if [ -z "$TAG" ]; then TAG="${{ inputs.tag }}"; fi
+          if [ -z "$TAG" ]; then TAG=$(curl -s https://api.github.com/repos/${{ github.repository }}/releases/latest | jq -r .tag_name); fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then echo "解析不到最新 tag，跳过"; exit 0; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "同步 tag: $TAG"
 

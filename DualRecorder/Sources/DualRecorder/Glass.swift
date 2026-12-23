@@ -29,7 +29,7 @@ enum Glass {
         box.layer?.cornerCurve = .continuous
         box.layer?.masksToBounds = true
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        box.layer?.borderColor = NSColor.separatorColor.cgColor
         content.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(content)
         NSLayoutConstraint.activate([
