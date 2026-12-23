@@ -54,7 +54,7 @@ final class MainMenusController: NSObject, NSMenuDelegate {
                 let it = NSMenuItem(title: title, action: #selector(pickScreen(_:)), keyEquivalent: "")
                 it.target = self
                 it.representedObject = rawId
-                it.state = engine.selectedSourceID == rawId ? .on : .off
+                it.state = engine.selectedSourceID == bareID(rawId) ? .on : .off
                 it.isEnabled = !recording
                 menu.addItem(it)
             }
@@ -184,6 +184,14 @@ final class MainMenusController: NSObject, NSMenuDelegate {
         let header = NSMenuItem.sectionHeader(title: title)
         header.isEnabled = false
         menu.addItem(header)
+    }
+
+    /// selectedSourceID 存裸 id，representedObject 带前缀：去前缀再比（与底栏一致）。
+    private func bareID(_ s: String) -> String {
+        for prefix in ["screen:", "window:", "muxed:", "camera:"] where s.hasPrefix(prefix) {
+            return String(s.dropFirst(prefix.count))
+        }
+        return s
     }
 
     // MARK: - 动作（转发到底栏同一套逻辑）

@@ -31,6 +31,20 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "同步 tag: $TAG"
 
+      - name: 删除旧版本安装包（dmg/zip）
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          gh release list --limit 100 --json tagName | jq -r ".[].tagName" | grep -v "^${TAG}$" | while read -r old; do
+            for a in $(gh release view "$old" --json assets -q '.assets[].name'); do
+              case "$a" in
+                *.dmg|*.zip) gh release delete-asset "$old" "$a" --yes && echo "已删除旧安装包 $old/$a" ;;
+              esac
+            done
+          done
+
       - name: 更新站点静态版本号与下载链接
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
