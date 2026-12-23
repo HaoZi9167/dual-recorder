@@ -39,12 +39,29 @@ jobs:
           sed -i "s|id=\"version-badge\">最新版本 v[0-9.]*</span>|id=\"version-badge\">最新版本 ${TAG}</span>|" "$F"
           sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.dmg|releases/download/${TAG}/DualRecorder-${VER}.dmg|" "$F"
           sed -i "s|releases/download/v[0-9.]*/DualRecorder-[0-9.]*\.zip|releases/download/${TAG}/DualRecorder-${VER}.zip|" "$F"
+
+      - name: 校验下载直链，失效时回落 Releases 页
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          VER="${TAG#v}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          for ext in dmg zip; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -I "$BASE/DualRecorder-$VER.$ext")
+            if [ "$code" != "200" ]; then
+              echo "直链 $ext 返回 $code，下载按钮回落 Releases 页"
+              sed -i "s|releases/download/${TAG}/DualRecorder-[0-9.]*\.$ext|releases|g" docs/index.html
+            fi
+          done
+
+      - name: 提交并推送
+        run: |
+          F=docs/index.html
           if git diff --quiet -- "$F"; then
-            echo "版本号已是 $TAG，无需提交"
+            echo "无改动，跳过提交"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$F"
-          git commit -m "同步官网版本号至 ${TAG}"
+          git commit -m "同步官网版本号至 ${{ steps.tag.outputs.tag }}"
           git push

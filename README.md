@@ -7,9 +7,9 @@ macOS 原生双通道录屏：屏幕与摄像头**同录一个文件**，按布�
 ## 演示截图
 
 <p align="center">
-  <img src="docs/assets/demo-1.png" alt="演示截图 1：画中画布局——PowerPoint 窗口 + 摄像头小窗，录制中" width="720"><br>
-  <img src="docs/assets/demo-2.png" alt="演示截图 2：画中画布局——壁纸窗口 + 摄像头小窗" width="720"><br>
-  <img src="docs/assets/demo-3.png" alt="演示截图 3：外接设备录制——iPad" width="720">
+  <img src="docs/assets/demo-1.webp" alt="演示截图 1：画中画布局——PowerPoint 窗口 + 摄像头小窗，录制中" width="720" loading="lazy"><br>
+  <img src="docs/assets/demo-2.webp" alt="演示截图 2：画中画布局——壁纸窗口 + 摄像头小窗" width="720" loading="lazy"><br>
+  <img src="docs/assets/demo-3.webp" alt="演示截图 3：外接设备录制——iPad" width="720" loading="lazy">
 </p>
 
 ## 它能干什么
@@ -40,6 +40,7 @@ macOS 原生双通道录屏：屏幕与摄像头**同录一个文件**，按布�
 ## 系统要求与权限
 
 - macOS 27+
+- 系统门槛取舍：依赖液态玻璃与 USB 设备 muxed 采集等新系统 API，明确不做旧版回退
 - 首次运行需授予：屏幕录制、摄像头；开启麦克风 / 系统音频时另需对应权限
 - 自签名构建：以自签证书 `DualRecorder Dev CodeSigning` 签名（未公证、无 Team Identifier）；
   首次打开右键 → 打开或在「系统设置 → 隐私与安全性」允许。签名身份跨重编译稳定，
@@ -57,8 +58,7 @@ macOS 原生双通道录屏：屏幕与摄像头**同录一个文件**，按布�
 ## 版本
 
 - v2.3.1：跟随系统浅色 / 深色模式（移除强制 darkAqua；窗口背景、录制锁定灰、玻璃边框改自适应语义色，
-  系统切换外观时窗口背景即时刷新；录制胶囊与预览画布保持 HUD 风格）；
-  官网同步工作流增加每日定时触发，release 漏跑或 API 限流时兜底版本号仍跟随最新 release
+  系统切换外观时窗口背景即时刷新；录制胶囊与预览画布保持 HUD 风格）
 - v2.3：底栏五个下拉框统一 pullsDown 分组样式（分组头 + 原生勾选 + 隐藏标题项，按钮标题恒从内存状态读取）；
   音频下拉框标题在系统音频开启时前置 SF Symbol 扬声器；修正输入源 / 摄像头菜单选中项不打勾
   （selectedSourceID 存裸 id、菜单项带前缀的比较错误）；输入源扫描改每秒 Task 循环并组合回调，
