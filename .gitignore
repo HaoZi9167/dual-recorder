@@ -3,3 +3,6 @@ DualRecorder*.zip
 .DS_Store
 DualRecorder/.build/
 DualRecorder/build/
+
+# 演示版软件（仅本地截图用，不入库）
+demo/
